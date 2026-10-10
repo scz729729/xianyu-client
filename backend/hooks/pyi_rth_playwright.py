@@ -6,7 +6,22 @@ import sys
 from pathlib import Path
 
 
+def _fix_driver() -> None:
+    """Restore exec bit on bundled playwright/driver/node (datas may lose it)."""
+    if not getattr(sys, "frozen", False) or os.name == "nt":
+        return
+    meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    node = meipass / "playwright" / "driver" / "node"
+    try:
+        if node.exists():
+            node.chmod(0o755)
+            os.environ.setdefault("PLAYWRIGHT_NODEJS_PATH", str(node))
+    except OSError:
+        pass
+
+
 def _setup() -> None:
+    _fix_driver()
     if not getattr(sys, "frozen", False):
         return
     meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))

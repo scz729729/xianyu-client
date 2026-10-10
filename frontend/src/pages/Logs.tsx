@@ -8,6 +8,8 @@ import {
   Descriptions,
   message,
   Popconfirm,
+  Tabs,
+  Typography,
 } from "antd";
 import { ReloadOutlined } from "@ant-design/icons";
 import * as api from "../services/api";
@@ -65,7 +67,61 @@ export default function LogsPage() {
     }
   };
 
+  const [runtime, setRuntime] = useState<{ path: string; dir: string; content: string } | null>(null);
+  const [rtLoading, setRtLoading] = useState(false);
+  const loadRuntime = useCallback(async () => {
+    setRtLoading(true);
+    try {
+      const res = await api.getRuntimeLog(500);
+      if (res.ok && res.data) setRuntime(res.data);
+      else message.error(res.error || "读取运行日志失败");
+    } catch (e) {
+      message.error(api.getErrorMessage(e));
+    } finally {
+      setRtLoading(false);
+    }
+  }, []);
+  const openDir = async () => {
+    if (!runtime) return;
+    try {
+      const opened = await api.openPath(runtime.dir);
+      if (!opened) message.info(`日志目录：${runtime.dir}`);
+    } catch (e) {
+      message.error(`打开失败：${String(e)}；目录：${runtime.dir}`);
+    }
+  };
+
+  const runtimeCard = (
+    <Card
+      className="page-card"
+      title="运行日志（app.log 尾部 500 行）"
+      extra={
+        <Space>
+          <Button onClick={() => void openDir()} disabled={!runtime}>
+            打开日志目录
+          </Button>
+          <Button icon={<ReloadOutlined />} onClick={() => void loadRuntime()} loading={rtLoading}>
+            刷新
+          </Button>
+        </Space>
+      }
+    >
+      <Typography.Paragraph copyable={runtime ? { text: runtime.path } : false} className="muted">
+        {runtime?.path || "-"}
+      </Typography.Paragraph>
+      <pre style={{ maxHeight: 480, overflow: "auto", fontSize: 12, background: "#111", color: "#ddd", padding: 12 }}>
+        {runtime?.content || "（暂无内容）"}
+      </pre>
+    </Card>
+  );
+
   return (
+    <Tabs
+      defaultActiveKey="ops"
+      onChange={(k) => k === "runtime" && void loadRuntime()}
+      items={[
+        { key: "runtime", label: "运行日志", children: runtimeCard },
+        { key: "ops", label: "操作日志", children: (
     <>
       <Card
         className="page-card"
@@ -133,5 +189,8 @@ export default function LogsPage() {
         </Space>
       </Card>
     </>
+        ) },
+      ]}
+    />
   );
 }

@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from loguru import logger
 from goofish_cli.core.errors import (
     AuthRequiredError,
     GoofishError,
@@ -23,6 +24,7 @@ def _payload(
     retry_after: float | None = None,
     detail: Any = None,
 ) -> JSONResponse:
+    logger.error(f"[api] {error_type} -> {status_code}: {error}")
     body: dict[str, Any] = {
         "ok": False,
         "error": error,
@@ -78,6 +80,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(GoofishError)
     async def _goofish(request: Request, exc: GoofishError) -> JSONResponse:
+        logger.opt(exception=exc).warning(f"[api] GoofishError on {request.url.path}")
         return _payload(
             error=str(exc),
             error_type=type(exc).__name__,
@@ -91,6 +94,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _any(request: Request, exc: Exception) -> JSONResponse:
+        logger.opt(exception=exc).error(f"[api] unhandled on {request.method} {request.url.path}")
         return _payload(
             error=str(exc) or "internal error",
             error_type=type(exc).__name__,

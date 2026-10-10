@@ -220,37 +220,41 @@ class XianyuService:
             )
         return f"扫码登录失败：{msg}"
 
-    def login_qr(self, timeout: Optional[int] = None) -> dict[str, Any]:
-        """Blocking QR login via Playwright (may take up to timeout seconds)."""
-        try:
-            import playwright  # noqa: F401
-            from playwright.async_api import async_playwright  # noqa: F401
-        except Exception as e:  # noqa: BLE001
-            raise GoofishError(self._format_qr_error(e)) from e
+    def login_qr(self, timeout: Optional[int] = None, on_stage=None) -> dict[str, Any]:
+        """Blocking QR login. Runs Playwright self-test first; real errors propagate."""
+        from loguru import logger
 
-        if not self._chrome_available():
-            raise GoofishError(
-                "扫码登录失败：未找到本机 Google Chrome。"
-                "请先安装 Google Chrome（https://www.google.com/chrome/），安装后重试；"
-                "也可改用「粘贴 Cookie / 上传 cookies.json / 从本机浏览器导入」。"
-            )
+        from goofish_cli.core.session import _records_to_flat, write_cookies_json
 
+        from backend.app.services import playwright_check as pwc
+
+        timeout = timeout or 180
+        logger.info(f"[qr] login_qr start timeout={timeout}")
+        if on_stage:
+            on_stage("Playwright / Chrome 自检中")
         try:
-            return auth_login_mod.login(qr=True, qr_timeout=timeout)
-        except AuthRequiredError as e:
-            # goofish-cli login_via_qr swallows Playwright failures and returns [];
-            # login() then raises AuthRequiredError about missing cookie fields.
-            raise GoofishError(
-                "扫码登录未完成：未拿到有效 Cookie。"
-                "可能原因：超时未扫码、手机未确认、Chrome 窗口被关闭，"
-                "或 Playwright 启动失败。"
-                "请确认已安装 Google Chrome，用闲鱼 App 扫码并确认后重试。"
-                f" 原始错误：{e}"
-            ) from e
-        except GoofishError:
-            raise
+            pwc.selftest()
         except Exception as e:  # noqa: BLE001
-            raise GoofishError(self._format_qr_error(e)) from e
+            logger.exception("[qr] Playwright 自检失败")
+            raise GoofishError(f"扫码登录失败（Playwright 自检未通过）：{type(e).__name__}: {e}") from e
+        try:
+            records = pwc.login_qr_detailed(timeout, on_stage=on_stage)
+        except Exception as e:  # noqa: BLE001
+            logger.exception("[qr] 扫码流程失败")
+            raise GoofishError(self._format_qr_error(e) + f" [{type(e).__name__}]") from e
+        flat = _records_to_flat(records)
+        if "unb" not in flat or "_m_h5_tk" not in flat:
+            raise GoofishError(f"扫码后 Cookie 缺少 unb / _m_h5_tk，拿到的字段：{sorted(flat)}")
+        target = DEFAULT_COOKIE_PATH
+        write_cookies_json(target, records)
+        logger.info(f"[qr] cookie written to {target} unb={flat.get('unb')}")
+        return {
+            "source": "qr",
+            "path": str(target),
+            "unb": flat.get("unb", ""),
+            "tracknick": flat.get("tracknick", ""),
+            "cookies_count": len(flat),
+        }
 
     def reset_guard(self) -> dict[str, bool]:
         return auth_reset_mod.reset_guard()

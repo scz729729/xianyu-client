@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Card,
   Button,
@@ -10,6 +10,7 @@ import {
   Descriptions,
   Alert,
   Divider,
+  Modal,
 } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
 import * as api from "../services/api";
@@ -20,8 +21,64 @@ export default function LoginPage() {
   const [cookie, setCookie] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const [qrState, setQrState] = useState<api.QrTask | null>(null);
+  const pollRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (pollRef.current) window.clearInterval(pollRef.current);
+  }, []);
+
   const showError = (text: string) => {
-    message.error({ content: text, duration: 10 });
+    Modal.error({
+      title: "操作失败",
+      width: 640,
+      content: (
+        <Typography.Paragraph copyable style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
+          {text}
+        </Typography.Paragraph>
+      ),
+    });
+  };
+
+  const startQr = async () => {
+    if (pollRef.current) window.clearInterval(pollRef.current);
+    try {
+      const res = await api.startQrLogin(180);
+      if (!res.ok || !res.data) {
+        showError(res.error || JSON.stringify(res));
+        return;
+      }
+      const taskId = res.data.task_id;
+      setQrState(res.data);
+      pollRef.current = window.setInterval(async () => {
+        try {
+          const r = await api.getQrLogin(taskId);
+          if (!r.ok || !r.data) {
+            window.clearInterval(pollRef.current!);
+            setQrState(null);
+            showError(r.error || "查询扫码任务失败");
+            return;
+          }
+          setQrState(r.data);
+          if (r.data.status === "success") {
+            window.clearInterval(pollRef.current!);
+            message.success("扫码登录成功");
+            setQrState(null);
+            await refreshAll();
+          } else if (r.data.status === "failed") {
+            window.clearInterval(pollRef.current!);
+            setQrState(null);
+            showError(r.data.error || "扫码登录失败（无错误信息，请查看运行日志）");
+          }
+        } catch (e) {
+          window.clearInterval(pollRef.current!);
+          setQrState(null);
+          showError(api.getErrorMessage(e));
+        }
+      }, 1500);
+    } catch (e) {
+      showError(api.getErrorMessage(e));
+    }
   };
 
   const run = async (fn: () => Promise<api.ApiResult>) => {
@@ -33,7 +90,7 @@ export default function LoginPage() {
         await refreshAll();
       } else {
         const parts = [res.error, res.hint].filter(Boolean);
-        showError(parts.join(" — ") || "失败");
+        showError(parts.join(" — ") || `后端返回异常：${JSON.stringify(res).slice(0, 500)}`);
       }
     } catch (e) {
       showError(api.getErrorMessage(e));
@@ -105,7 +162,7 @@ export default function LoginPage() {
       <Typography.Title level={5}>扫码登录</Typography.Title>
       <Typography.Paragraph type="secondary">
         点击后会拉起本机 <Typography.Text strong>Google Chrome</Typography.Text>{" "}
-        窗口显示二维码，请用闲鱼 App 扫码并在手机上确认（最长约 120s）。需已安装
+        窗口显示二维码，请用闲鱼 App 扫码并在手机上确认（最长约 180s）。需已安装
         Google Chrome；桌面安装包已内置 Playwright 驱动（不附带完整 Chromium）。
       </Typography.Paragraph>
       <Alert
@@ -114,7 +171,16 @@ export default function LoginPage() {
         style={{ marginBottom: 12 }}
         message="未安装 Chrome 时扫码会失败；也可改用上方 Cookie / 浏览器导入。"
       />
-      <Button loading={loading} onClick={() => run(() => api.loginQr())}>
+      {qrState?.status === "pending" ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="请在弹出的 Chrome 窗口用闲鱼 App 扫码"
+          description={`当前阶段：${qrState.stage || "进行中"}`}
+        />
+      ) : null}
+      <Button loading={qrState?.status === "pending"} onClick={() => void startQr()}>
         开始扫码登录
       </Button>
     </Card>

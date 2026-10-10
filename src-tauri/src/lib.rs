@@ -1,11 +1,21 @@
 //! Tauri shell: manage FastAPI sidecar lifecycle.
 //!
 //! Dev mode: set `XIANYU_EXTERNAL_BACKEND=1` and run uvicorn yourself.
-//! Production: place platform-suffixed binaries under `binaries/` per
-//! `tauri.conf.json` `bundle.externalBin` (`binaries/fastapi-server`).
+//! Production: spawns `binaries/fastapi-server`, kills it on exit, and evicts a
+//! stale xianyu-client backend still holding port 8000 before spawning.
 
-use tauri::Manager;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use tauri::{Manager, RunEvent, WindowEvent};
+use tauri_plugin_shell::process::CommandChild;
 use tauri_plugin_shell::ShellExt;
+
+const PORT: u16 = 8000;
+
+struct Sidecar(Mutex<Option<CommandChild>>);
 
 fn should_use_external_backend() -> bool {
     std::env::var("XIANYU_EXTERNAL_BACKEND").unwrap_or_default() == "1"
@@ -14,11 +24,87 @@ fn should_use_external_backend() -> bool {
 
 #[tauri::command]
 fn backend_mode() -> String {
-    if should_use_external_backend() {
-        "external".into()
-    } else {
-        "sidecar".into()
+    if should_use_external_backend() { "external".into() } else { "sidecar".into() }
+}
+
+#[tauri::command]
+#[allow(deprecated)]
+fn open_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    app.shell().open(path, None).map_err(|e| e.to_string())
+}
+
+fn http(method: &str, path: &str) -> Option<String> {
+    let addr: SocketAddr = format!("127.0.0.1:{PORT}").parse().ok()?;
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    s.write_all(req.as_bytes()).ok()?;
+    let mut buf = String::new();
+    let _ = s.read_to_string(&mut buf);
+    Some(buf)
+}
+
+fn port_in_use() -> bool {
+    let addr: SocketAddr = format!("127.0.0.1:{PORT}").parse().unwrap();
+    TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
+/// Kill processes named fastapi-server listening on PORT (old builds lack /api/shutdown).
+fn kill_stale_by_port() {
+    #[cfg(unix)]
+    {
+        if let Ok(out) = std::process::Command::new("lsof")
+            .args(["-nP", &format!("-iTCP:{PORT}"), "-sTCP:LISTEN", "-Fpc"])
+            .output()
+        {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let mut pid: Option<String> = None;
+            for line in text.lines() {
+                if let Some(p) = line.strip_prefix('p') {
+                    pid = Some(p.to_string());
+                } else if let Some(c) = line.strip_prefix('c') {
+                    if c.contains("fastapi-server") {
+                        if let Some(p) = &pid {
+                            eprintln!("[sidecar] killing stale fastapi-server pid {p}");
+                            let _ = std::process::Command::new("kill").arg(p).status();
+                        }
+                    }
+                }
+            }
+        }
     }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/IM", "fastapi-server.exe"])
+            .status();
+    }
+}
+
+fn evict_stale_backend() {
+    if !port_in_use() {
+        return;
+    }
+    let health = http("GET", "/api/health").unwrap_or_default();
+    let ours = health.contains("xianyu-client") || health.contains("goofish_cli");
+    if !ours {
+        eprintln!("[sidecar] port {PORT} is used by another program; not touching it");
+        return;
+    }
+    eprintln!("[sidecar] stale xianyu backend on {PORT}, asking it to shut down");
+    let _ = http("POST", "/api/shutdown");
+    for _ in 0..20 {
+        if !port_in_use() { return; }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    kill_stale_by_port();
+    for _ in 0..20 {
+        if !port_in_use() { return; }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    eprintln!("[sidecar] warning: port {PORT} still in use");
 }
 
 fn try_spawn_sidecar(app: &tauri::AppHandle) {
@@ -26,17 +112,25 @@ fn try_spawn_sidecar(app: &tauri::AppHandle) {
         eprintln!("[sidecar] external backend mode — not spawning");
         return;
     }
-
+    evict_stale_backend();
     match app.shell().sidecar("fastapi-server") {
         Ok(cmd) => match cmd.spawn() {
-            Ok(_) => eprintln!("[sidecar] fastapi-server spawned"),
-            Err(e) => eprintln!(
-                "[sidecar] spawn failed ({e}). Dev tip: export XIANYU_EXTERNAL_BACKEND=1 and run uvicorn."
-            ),
+            Ok((_rx, child)) => {
+                eprintln!("[sidecar] fastapi-server spawned pid {}", child.pid());
+                *app.state::<Sidecar>().0.lock().unwrap() = Some(child);
+            }
+            Err(e) => eprintln!("[sidecar] spawn failed ({e})"),
         },
-        Err(e) => eprintln!(
-            "[sidecar] binary not found ({e}). Build with scripts/build-sidecar.sh or use external uvicorn."
-        ),
+        Err(e) => eprintln!("[sidecar] binary not found ({e})"),
+    }
+}
+
+fn kill_sidecar(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<Sidecar>() {
+        if let Some(child) = state.0.lock().unwrap().take() {
+            eprintln!("[sidecar] killing fastapi-server pid {}", child.pid());
+            let _ = child.kill();
+        }
     }
 }
 
@@ -44,11 +138,21 @@ fn try_spawn_sidecar(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .manage(Sidecar(Mutex::new(None)))
         .setup(|app| {
             try_spawn_sidecar(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![backend_mode])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event {
+                kill_sidecar(window.app_handle());
+            }
+        })
+        .invoke_handler(tauri::generate_handler![backend_mode, open_path])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| match event {
+            RunEvent::ExitRequested { .. } | RunEvent::Exit => kill_sidecar(app),
+            _ => {}
+        });
 }

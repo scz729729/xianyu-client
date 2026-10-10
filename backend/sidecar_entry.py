@@ -42,15 +42,14 @@ def _check_playwright() -> None:
         import playwright  # noqa: F401
         from playwright.async_api import async_playwright  # noqa: F401
     except Exception as exc:  # noqa: BLE001
-        sys.stderr.write(
-            f"[xianyu-sidecar] Playwright 不可用，扫码登录将失败：{exc}\n"
-            "请确认安装包已内置 playwright，或改用 Cookie / 浏览器导入登录。\n"
-        )
+        from loguru import logger
+
+        logger.exception(f"[xianyu-sidecar] Playwright 不可用，扫码登录将失败：{exc}")
 
 
 def main() -> None:
     _check_playwright()
-    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False, log_config=None)
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ hiddenimports = sorted(
             "goofish_cli.core.mtop",
             "goofish_cli.core.browser",
             "goofish_cli.core.qr_login",
+            "loguru",
             "goofish_cli.commands",
             "goofish_cli.commands.auth",
             "goofish_cli.commands.auth.login",

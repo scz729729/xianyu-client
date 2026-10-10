@@ -6,3 +6,4 @@ aiofiles>=24.1
 # Production: install from the user's goofish-cli fork
 # Dev: pip install -e /workspace/goofish-cli
 goofish-cli @ git+https://github.com/scz729729/goofish-cli.git
+loguru>=0.7

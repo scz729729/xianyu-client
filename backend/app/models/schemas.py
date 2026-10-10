@@ -44,7 +44,7 @@ class LoginRequest(BaseModel):
 
 
 class QrLoginRequest(BaseModel):
-    timeout: Optional[int] = Field(default=None, ge=30, le=600)
+    timeout: Optional[int] = Field(default=180, ge=30, le=600)
 
 
 class PublishRequest(BaseModel):

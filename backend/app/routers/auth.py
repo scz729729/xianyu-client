@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import threading
+import time
+import uuid
 from typing import Optional
+
+from loguru import logger
 
 from fastapi import APIRouter, File, UploadFile
 
@@ -66,32 +71,47 @@ async def login_upload(cookie_file: UploadFile = File(...)) -> ApiResponse:
         raise
 
 
+_qr_tasks: dict[str, dict] = {}
+_qr_lock = threading.Lock()
+
+
 @router.post("/login/qr")
 def login_qr(body: Optional[QrLoginRequest] = None) -> ApiResponse:
-    """Trigger Playwright QR login (blocking; may take up to timeout seconds).
+    """Start async QR login; poll GET /login/qr/{task_id}."""
+    timeout = (body.timeout if body else None) or 180
+    with _qr_lock:
+        for tid, t in _qr_tasks.items():
+            if t["status"] == "pending":
+                return ApiResponse(ok=True, data={"task_id": tid, **t})
+        task_id = uuid.uuid4().hex[:12]
+        _qr_tasks[task_id] = {"status": "pending", "stage": "准备中", "error": None,
+                              "result": None, "timeout": timeout, "started_at": time.time()}
 
-    Requires system Google Chrome + bundled Playwright driver.
-    Holds the HTTP connection open while waiting for scan (client timeout ~120s).
-    """
-    timeout = body.timeout if body else None
-    try:
-        result = get_service().login_qr(timeout=timeout)
-        add_log(
-            "auth.login.qr",
-            params_summary=summarize_params({"timeout": timeout}),
-            success=True,
-        )
-        return ApiResponse(ok=True, data=result)
-    except Exception as e:
-        # Service already maps Playwright/Chrome/timeout into Chinese GoofishError
-        # messages; re-raise so global handlers return {ok:false, error:...}.
-        add_log(
-            "auth.login.qr",
-            params_summary=summarize_params({"timeout": timeout}),
-            success=False,
-            error=str(e),
-        )
-        raise
+    def stage(s: str) -> None:
+        _qr_tasks[task_id]["stage"] = s
+
+    def worker() -> None:
+        try:
+            result = get_service().login_qr(timeout=timeout, on_stage=stage)
+            _qr_tasks[task_id].update(status="success", result=result, stage="完成")
+            add_log("auth.login.qr", params_summary=summarize_params({"timeout": timeout}), success=True)
+        except Exception as e:  # noqa: BLE001
+            logger.exception(f"[qr] task {task_id} failed")
+            _qr_tasks[task_id].update(status="failed", error=str(e) or type(e).__name__)
+            add_log("auth.login.qr", params_summary=summarize_params({"timeout": timeout}),
+                    success=False, error=str(e))
+
+    threading.Thread(target=worker, name=f"qr-{task_id}", daemon=True).start()
+    logger.info(f"[qr] task {task_id} started timeout={timeout}")
+    return ApiResponse(ok=True, data={"task_id": task_id, **_qr_tasks[task_id]})
+
+
+@router.get("/login/qr/{task_id}")
+def login_qr_status(task_id: str) -> ApiResponse:
+    t = _qr_tasks.get(task_id)
+    if not t:
+        return ApiResponse(ok=False, error=f"任务不存在：{task_id}", error_type="NotFound")
+    return ApiResponse(ok=True, data={"task_id": task_id, **t})
 
 
 @router.post("/reset-guard")

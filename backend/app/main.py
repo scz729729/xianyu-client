@@ -9,7 +9,17 @@ _ROOT = Path(__file__).resolve().parents[2]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from fastapi import FastAPI
+import os
+import threading
+import time
+
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from loguru import logger
+
+from backend.app.logging_setup import APP_VERSION, LOG_FILE, log_startup_info, setup_logging
+
+setup_logging()
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.db import ensure_data_dir, init_db
@@ -21,7 +31,7 @@ from backend.app.services import get_service
 app = FastAPI(
     title="Xianyu Client API",
     description="Desktop sidecar wrapping goofish-cli",
-    version="0.1.0",
+    version=APP_VERSION,
 )
 
 app.add_middleware(
@@ -42,6 +52,20 @@ app.add_middleware(
 
 register_exception_handlers(app)
 
+
+@app.middleware("http")
+async def _access_log(request: Request, call_next):
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        logger.exception(f"{request.method} {request.url.path} crashed")
+        raise
+    ms = (time.perf_counter() - start) * 1000
+    if not request.url.path.startswith("/api/logs/runtime"):
+        logger.info(f"{request.method} {request.url.path} -> {response.status_code} {ms:.0f}ms")
+    return response
+
 app.include_router(auth.router)
 app.include_router(items.router)
 app.include_router(media.router)
@@ -51,18 +75,31 @@ app.include_router(logs.router)
 
 @app.on_event("startup")
 def on_startup() -> None:
+    log_startup_info()
     ensure_data_dir()
     init_db()
     # Probe login state early (no crash if missing)
     try:
         get_service().auth_status()
     except Exception:  # noqa: BLE001
-        pass
+        logger.exception("startup auth probe failed")
 
 
 @app.get("/api/health")
 def health() -> ApiResponse:
-    return ApiResponse(ok=True, data=get_service().health())
+    data = get_service().health()
+    data.update(app="xianyu-client", version=APP_VERSION, pid=os.getpid(), log_file=str(LOG_FILE))
+    return ApiResponse(ok=True, data=data)
+
+
+@app.post("/api/shutdown")
+def shutdown(request: Request):
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        return JSONResponse(status_code=403, content={"ok": False, "error": "forbidden"})
+    logger.warning(f"shutdown requested by {host}")
+    threading.Timer(0.3, lambda: os._exit(0)).start()
+    return {"ok": True, "data": {"pid": os.getpid()}}
 
 
 def run() -> None:

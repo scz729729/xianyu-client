@@ -18,3 +18,10 @@ def get_logs(
 ) -> ApiResponse:
     data = list_logs(page=page, page_size=page_size, action=action)
     return ApiResponse(ok=True, data=data)
+
+
+@router.get("/runtime")
+def runtime_log(lines: int = Query(default=500, ge=1, le=5000)) -> ApiResponse:
+    from backend.app.logging_setup import LOG_DIR, LOG_FILE, tail_log
+
+    return ApiResponse(ok=True, data={"path": str(LOG_FILE), "dir": str(LOG_DIR), "content": tail_log(lines)})

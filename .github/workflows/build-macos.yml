@@ -66,6 +66,16 @@ jobs:
         # Produces src-tauri/binaries/fastapi-server-{aarch64|x86_64}-apple-darwin
         # Sidecar includes playwright Python package + driver (not full Chromium).
 
+      - name: Smoke-test sidecar (driver + logging)
+        run: |
+          BIN=$(ls src-tauri/binaries/fastapi-server-* | head -1)
+          "$BIN" & PID=$!
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/api/health && break; sleep 1; done
+          echo; echo "=== app.log ==="
+          cat ~/.xianyu-client/logs/app.log | head -40 || true
+          curl -s -XPOST http://127.0.0.1:8000/api/shutdown || kill $PID
+          sleep 2; kill $PID 2>/dev/null || true
+
       - name: Install JS deps
         run: |
           pnpm install --frozen-lockfile
