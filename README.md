@@ -1,0 +1,137 @@
+# 闲鱼客户端（xianyu-client）
+
+基于 [goofish-cli](https://github.com/scz729729/goofish-cli)（fork 自 [fancyboi999/goofish-cli](https://github.com/fancyboi999/goofish-cli)）的跨平台桌面客户端骨架。
+
+技术栈：**React 18 + TypeScript + Vite + Ant Design 5** 前端 · **FastAPI + Uvicorn** 后端 · **Tauri 2** 桌面壳 · **PyInstaller** 打包 Python sidecar · **SQLite** 本地操作日志。
+
+> 风险提示：闲鱼账号存在平台风控风险。所有写操作（发布 / 下架 / 上传）需人工确认；本客户端不会自动批量操作。请勿提交真实 Cookie 到仓库。
+
+## 架构
+
+```
+Tauri 窗口
+  ├─ React 前端  ──HTTP──►  FastAPI (localhost:8000)
+  │                         ├─ 封装 goofish-cli 真实命令 API
+  │                         ├─ SQLite 操作日志 (~/.xianyu-client/)
+  │                         └─ 复用 goofish-cli Cookie (~/.goofish-cli/)
+  └─ Rust：启动/停止 FastAPI sidecar（开发模式可接外部 uvicorn）
+```
+
+## Cookie 与数据目录
+
+| 用途 | 路径 |
+|------|------|
+| Cookie / 限流 / 熔断（goofish-cli） | `~/.goofish-cli/`（`cookies.json`、`limiter.json`、`circuit.json`） |
+| 客户端操作日志 | `~/.xianyu-client/logs.db` |
+
+**不另造 Cookie 方案**，与 CLI 完全共用，避免双写冲突。
+
+## 开发启动
+
+### 0. 依赖
+
+- Node 20+ / pnpm
+- Python 3.11+（推荐 uv 或 venv）
+- Rust（仅打包 / `tauri dev` 需要）
+
+### 1. 安装后端
+
+```bash
+cd /path/to/xianyu-client
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+# 开发期也可 editable 安装本地 fork：
+# pip install -e /path/to/goofish-cli
+```
+
+验证导入（M1）：
+
+```bash
+PYTHONPATH=. python backend/scripts/verify_import.py
+```
+
+### 2. 启动后端（M2）
+
+```bash
+source .venv/bin/activate
+PYTHONPATH=. uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+冒烟：
+
+```bash
+curl -s http://127.0.0.1:8000/api/health | jq
+curl -s http://127.0.0.1:8000/api/auth/status | jq
+curl -s http://127.0.0.1:8000/api/guard/status | jq
+```
+
+无 Cookie 时 `auth/status` 应返回 `logged_in: false`，而不是 500。
+
+### 3. 启动前端（M3）
+
+```bash
+pnpm install
+pnpm --dir frontend install
+pnpm --dir frontend dev
+```
+
+浏览器打开 http://localhost:5173 ，Vite 已将 `/api` 代理到 `8000`。
+
+### 4. Tauri（M4，可选）
+
+开发时建议外挂后端，避免 sidecar 未打包：
+
+```bash
+export XIANYU_EXTERNAL_BACKEND=1
+# 另开终端跑 uvicorn
+pnpm install   # 安装 @tauri-apps/cli
+pnpm tauri:dev
+```
+
+打包 sidecar：
+
+```bash
+./scripts/build-sidecar.sh
+# 产物命名约定（放入 src-tauri/binaries/）：
+#   fastapi-server-x86_64-apple-darwin
+#   fastapi-server-aarch64-apple-darwin
+#   fastapi-server-x86_64-pc-windows-msvc.exe
+#   fastapi-server-x86_64-unknown-linux-gnu
+# tauri.conf.json externalBin: ["binaries/fastapi-server"]
+```
+
+## API 一览
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/api/health` | 健康检查 + goofish-cli 可用性 |
+| GET | `/api/auth/status` | 登录态（启动时也会探测） |
+| POST | `/api/auth/login` | Cookie 字符串 / JSON / 路径 / 浏览器导入 |
+| POST | `/api/auth/login/upload` | 上传 cookies.json |
+| POST | `/api/auth/login/qr` | 扫码登录（阻塞，需 Playwright） |
+| POST | `/api/auth/reset-guard` | 重置本机熔断 |
+| GET | `/api/items` | 商品列表 |
+| GET | `/api/items/{id}` | 商品详情 |
+| POST | `/api/items/publish` | 发布（写前检查 guard） |
+| DELETE | `/api/items/{id}` | 下架 |
+| POST | `/api/media/upload` | 图片上传 |
+| GET | `/api/guard/status` | 限流 / 熔断状态 |
+| GET | `/api/logs` | 操作日志（分页） |
+
+统一错误 JSON：`{ ok, error, error_type, hint?, retry_after?, detail? }`。
+
+## 前端页面
+
+- **登录**：状态展示、粘贴 Cookie、上传文件、浏览器导入、扫码入口
+- **商品**：表格 + 下架确认
+- **发布**：标题/描述/价格/图片 + 发布确认 + 限流剩余
+- **日志**：操作历史 + guard 状态 + 重置熔断
+
+## 相对原方案的完善
+
+详见 [docs/IMPLEMENTATION.md](docs/IMPLEMENTATION.md)。
+
+## License
+
+本仓库代码以 Apache-2.0 许可；上游 `goofish-cli` 亦为 Apache-2.0，请遵守其 NOTICE。

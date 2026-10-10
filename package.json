@@ -1,0 +1,17 @@
+{
+  "name": "xianyu-client",
+  "private": true,
+  "version": "0.1.0",
+  "description": "闲鱼桌面客户端（基于 goofish-cli）",
+  "scripts": {
+    "dev:frontend": "pnpm --dir frontend dev",
+    "dev:backend": "cd backend && uvicorn backend.app.main:app --app-dir .. --host 127.0.0.1 --port 8000 --reload",
+    "build:frontend": "pnpm --dir frontend build",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

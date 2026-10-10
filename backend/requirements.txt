@@ -1,0 +1,8 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+pydantic>=2.6
+python-multipart>=0.0.12
+aiofiles>=24.1
+# Production: install from the user's goofish-cli fork
+# Dev: pip install -e /workspace/goofish-cli
+goofish-cli @ git+https://github.com/scz729729/goofish-cli.git

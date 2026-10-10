@@ -1,0 +1,283 @@
+"""Wrap goofish-cli with real public APIs (no invented function names)."""
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from goofish_cli.commands.auth import login as auth_login_mod
+from goofish_cli.commands.auth import reset_guard as auth_reset_mod
+from goofish_cli.commands.auth import status as auth_status_mod
+from goofish_cli.commands.item import delete as item_delete_mod
+from goofish_cli.commands.item import get as item_get_mod
+from goofish_cli.commands.item import list as item_list_mod
+from goofish_cli.commands.item import publish as item_publish_mod
+from goofish_cli.commands.media import upload as media_upload_mod
+from goofish_cli.core.errors import AuthRequiredError, GoofishError
+from goofish_cli.core.guard import STATE_PATH as GUARD_STATE_PATH
+from goofish_cli.core.guard import reset as guard_reset
+from goofish_cli.core.limiter import DEFAULT_MEDIA_RPM, DEFAULT_WRITE_RPM, STATE_PATH as LIMITER_STATE_PATH
+from goofish_cli.core.local_state import read_json
+from goofish_cli.core.session import DEFAULT_COOKIE_PATH, Session, resolve_cookie_path
+
+
+def _account_key(account: str) -> str:
+    return hashlib.sha256(account.encode()).hexdigest()
+
+
+class XianyuService:
+    """Thin facade over goofish-cli command modules."""
+
+    def cookie_path(self) -> Path:
+        return resolve_cookie_path()
+
+    def health(self) -> dict[str, Any]:
+        version = ""
+        available = False
+        try:
+            import goofish_cli
+
+            version = getattr(goofish_cli, "__version__", "") or ""
+            available = True
+        except Exception:  # noqa: BLE001
+            available = False
+        return {
+            "status": "ok",
+            "goofish_cli": available,
+            "goofish_cli_version": version,
+            "data_dir": str(Path.home() / ".xianyu-client"),
+            "cookie_path": str(self.cookie_path()),
+        }
+
+    def auth_status(self) -> dict[str, Any]:
+        path = self.cookie_path()
+        if not path.exists():
+            return {
+                "logged_in": False,
+                "unb": "",
+                "tracknick": "",
+                "nick": "",
+                "valid": False,
+                "cookie_path": str(path),
+                "error": f"cookie 文件不存在：{path}",
+            }
+        try:
+            # Prefer local cookie parse first (no network) for basic identity
+            session = Session.load()
+            base = {
+                "logged_in": True,
+                "unb": session.unb,
+                "tracknick": session.tracknick,
+                "nick": "",
+                "valid": False,
+                "cookie_path": str(path),
+            }
+            try:
+                # Network validation via official status command
+                result = auth_status_mod.status()
+                base.update(
+                    {
+                        "nick": result.get("nick", ""),
+                        "valid": bool(result.get("valid")),
+                        "error": result.get("error"),
+                    }
+                )
+            except Exception as e:  # noqa: BLE001
+                base["error"] = str(e)
+                base["valid"] = False
+            return base
+        except AuthRequiredError as e:
+            return {
+                "logged_in": False,
+                "unb": "",
+                "tracknick": "",
+                "nick": "",
+                "valid": False,
+                "cookie_path": str(path),
+                "error": str(e),
+            }
+        except GoofishError as e:
+            return {
+                "logged_in": False,
+                "unb": "",
+                "tracknick": "",
+                "nick": "",
+                "valid": False,
+                "cookie_path": str(path),
+                "error": str(e),
+            }
+
+    def login(
+        self,
+        *,
+        cookie: Optional[str] = None,
+        cookie_json: Optional[str] = None,
+        file_path: Optional[str] = None,
+        from_browser: bool = False,
+        browser: str = "auto",
+    ) -> dict[str, Any]:
+        provided = sum(
+            [
+                cookie is not None,
+                cookie_json is not None,
+                file_path is not None,
+                from_browser,
+            ]
+        )
+        if provided != 1:
+            raise GoofishError(
+                "请只提供一种登录方式：cookie / cookie_json / file_path / from_browser"
+            )
+
+        if cookie is not None:
+            return auth_login_mod.login(cookie, raw=True)
+        if cookie_json is not None:
+            # Write temp file then import via file path (reuses _parse_json)
+            tmp = Path(tempfile.mkstemp(suffix=".json", prefix="xianyu-cookie-")[1])
+            try:
+                tmp.write_text(cookie_json, encoding="utf-8")
+                return auth_login_mod.login(str(tmp))
+            finally:
+                tmp.unlink(missing_ok=True)
+        if file_path is not None:
+            return auth_login_mod.login(file_path)
+        # from_browser
+        return auth_login_mod.login(browser=browser)
+
+    def login_qr(self, timeout: Optional[int] = None) -> dict[str, Any]:
+        """Blocking QR login via Playwright (may take up to timeout seconds)."""
+        return auth_login_mod.login(qr=True, qr_timeout=timeout)
+
+    def reset_guard(self) -> dict[str, bool]:
+        return auth_reset_mod.reset_guard()
+
+    def list_items(self, limit: int = 50) -> dict[str, Any]:
+        return item_list_mod.list_items(limit=limit)
+
+    def get_item(self, item_id: str) -> dict[str, Any]:
+        return item_get_mod.get(item_id)
+
+    def publish_item(
+        self,
+        *,
+        title: str,
+        desc: str,
+        price: float,
+        images: Optional[list[str]] = None,
+        images_json: Optional[str] = None,
+        original_price: Optional[float] = None,
+        delivery: str = "无需邮寄",
+        post_price: float = 0,
+        can_self_pickup: bool = True,
+    ) -> dict[str, Any]:
+        kwargs: dict[str, Any] = {
+            "title": title,
+            "desc": desc,
+            "price": price,
+            "images": images or [],
+            "delivery": delivery,
+            "post_price": post_price,
+            "can_self_pickup": can_self_pickup,
+        }
+        if images_json:
+            kwargs["images_json"] = images_json
+        if original_price is not None:
+            kwargs["original_price"] = original_price
+        return item_publish_mod.publish(**kwargs)
+
+    def delete_item(self, item_id: str) -> dict[str, Any]:
+        return item_delete_mod.delete(item_id)
+
+    def upload_media(self, path: str) -> dict[str, Any]:
+        return media_upload_mod.upload(path)
+
+    def get_guard_status(self, account: str = "") -> dict[str, Any]:
+        """Read circuit + limiter state from ~/.goofish-cli/ (no invented get_guard_status)."""
+        now = time.time()
+        circuit_open = False
+        remaining = 0
+        try:
+            guard_path = Path(
+                os.environ.get("GOOFISH_GUARD_PATH", str(GUARD_STATE_PATH))
+            ).expanduser()
+            state = read_json(guard_path) if guard_path.exists() else {}
+            until = float(state.get("until", 0) or 0)
+            if account:
+                accounts = state.get("accounts", {}) or {}
+                until = max(until, float(accounts.get(_account_key(account), 0) or 0))
+            if until and now < until:
+                circuit_open = True
+                remaining = max(1, int(until - now))
+        except GoofishError:
+            pass
+
+        write_rpm = DEFAULT_WRITE_RPM
+        media_rpm = DEFAULT_MEDIA_RPM
+        try:
+            write_rpm = max(1, int(os.environ.get("GOOFISH_WRITE_RPM", DEFAULT_WRITE_RPM)))
+        except ValueError:
+            pass
+        try:
+            media_rpm = max(
+                1, int(os.environ.get("GOOFISH_MEDIA_WRITE_RPM", DEFAULT_MEDIA_RPM))
+            )
+        except ValueError:
+            pass
+
+        write_used = 0
+        media_used = 0
+        window = 60.0
+        try:
+            limiter_path = Path(
+                os.environ.get("GOOFISH_LIMITER_PATH", str(LIMITER_STATE_PATH))
+            ).expanduser()
+            lim = read_json(limiter_path) if limiter_path.exists() else {}
+            for bucket, used_out in (("item.write", "write"), ("media.write", "media")):
+                keys = [bucket]
+                if account:
+                    keys.append(f"account/{_account_key(account)}/{bucket}")
+                hits: list[float] = []
+                for key in keys:
+                    for t in lim.get(key, []) or []:
+                        if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t):
+                            if now - float(t) < window:
+                                hits.append(float(t))
+                if used_out == "write":
+                    write_used = len(hits)
+                else:
+                    media_used = len(hits)
+        except GoofishError:
+            pass
+
+        return {
+            "circuit_open": circuit_open,
+            "circuit_remaining_seconds": remaining,
+            "write_rpm": write_rpm,
+            "media_rpm": media_rpm,
+            "write_used_in_window": write_used,
+            "media_used_in_window": media_used,
+            "write_remaining": max(0, write_rpm - write_used),
+            "media_remaining": max(0, media_rpm - media_used),
+            "account": account,
+            "cookie_path": str(DEFAULT_COOKIE_PATH),
+            "guard_path": str(
+                Path(os.environ.get("GOOFISH_GUARD_PATH", str(GUARD_STATE_PATH))).expanduser()
+            ),
+            "limiter_path": str(
+                Path(os.environ.get("GOOFISH_LIMITER_PATH", str(LIMITER_STATE_PATH))).expanduser()
+            ),
+        }
+
+
+_service: Optional[XianyuService] = None
+
+
+def get_service() -> XianyuService:
+    global _service
+    if _service is None:
+        _service = XianyuService()
+    return _service
