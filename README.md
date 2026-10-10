@@ -101,6 +101,31 @@ pnpm tauri:dev
 # tauri.conf.json externalBin: ["binaries/fastapi-server"]
 ```
 
+## 目标平台
+
+仅维护 **Windows** 与 **macOS**。Linux 不维护、不提供官方安装包。
+
+## GitHub Actions 打包（macOS）
+
+仓库已配置 `.github/workflows/build-macos.yml`（`workflow_dispatch` + tag `v*`）。
+
+手动触发一次 macOS 构建：
+
+1. 打开 [Actions → Build macOS](https://github.com/scz729729/xianyu-client/actions/workflows/build-macos.yml)
+2. 点击 **Run workflow** → 选择 `main` → Run
+3. 或用 CLI：`gh workflow run build-macos.yml --repo scz729729/xianyu-client`
+4. 构建完成后在该 run 的 **Artifacts** 下载 `xianyu-client-macos`（内含 `.dmg` / `.app`）
+
+说明：未做 Apple 签名/公证时，本机首次打开可能需在「系统设置 → 隐私与安全性」里允许；首次 CI 编译会较慢。
+
+本地打包仍可用：
+
+```bash
+./scripts/build-sidecar.sh
+pnpm install && pnpm --dir frontend install
+pnpm tauri:build
+```
+
 ## API 一览
 
 | 方法 | 路径 | 说明 |

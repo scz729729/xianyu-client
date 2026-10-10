@@ -68,12 +68,8 @@ def health() -> ApiResponse:
 def run() -> None:
     import uvicorn
 
-    uvicorn.run(
-        "backend.app.main:app",
-        host="127.0.0.1",
-        port=8000,
-        reload=False,
-    )
+    # Pass the app object (not a module string) so PyInstaller onefile works.
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False)
 
 
 if __name__ == "__main__":

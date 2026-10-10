@@ -60,3 +60,10 @@
 | M2 FastAPI | `backend/app/main.py`，health/auth/status |
 | M3 前端四页 | Login / ItemList / Publish / Logs |
 | M4 Tauri 骨架 + sidecar 脚本 + README | 已就绪 |
+
+## 8. 打包与平台
+
+- 目标平台：**Windows + macOS only**（Linux 不维护）
+- macOS CI：`.github/workflows/build-macos.yml`（Artifacts: `xianyu-client-macos`）
+- Sidecar 入口：`backend/sidecar_entry.py`（uvicorn 直接传 app 对象，避免 onefile 字符串导入失败）
+- Playwright 浏览器不打进 sidecar（`pyinstaller.spec` excludes）

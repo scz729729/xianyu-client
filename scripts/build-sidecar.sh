@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build FastAPI sidecar with PyInstaller and place into src-tauri/binaries/
+# Target platforms for this project: Windows + macOS (Linux not maintained).
 # Naming convention (Tauri externalBin):
 #   fastapi-server-x86_64-apple-darwin
 #   fastapi-server-aarch64-apple-darwin
 #   fastapi-server-x86_64-pc-windows-msvc.exe
-#   fastapi-server-x86_64-unknown-linux-gnu
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"

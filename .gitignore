@@ -24,3 +24,7 @@ cookies.json
 frontend/node_modules/
 frontend/dist/
 node_modules/
+
+# Mobile icon sets (desktop-only project)
+src-tauri/icons/android/
+src-tauri/icons/ios/
