@@ -116,7 +116,15 @@ pnpm tauri:dev
 3. 或用 CLI：`gh workflow run build-macos.yml --repo scz729729/xianyu-client`
 4. 构建完成后在该 run 的 **Artifacts** 下载 `xianyu-client-macos`（内含 `.dmg` / `.app`）
 
-说明：未做 Apple 签名/公证时，本机首次打开可能需在「系统设置 → 隐私与安全性」里允许；首次 CI 编译会较慢。
+说明：
+
+- 未做 Apple 签名/公证时，本机首次打开可能被 Gatekeeper 拦截。可先清隔离标记再打开：
+  ```bash
+  xattr -cr "/Applications/Xianyu Client.app"
+  ```
+  或在「系统设置 → 隐私与安全性」里点「仍要打开」。
+- **扫码登录**依赖本机已安装 **Google Chrome**（goofish-cli 使用 `channel="chrome"`）。安装包内置 Playwright Python 包与驱动，**不**附带完整 Chromium。也可用 Cookie / 浏览器导入登录。
+- 首次 CI 编译会较慢；sidecar 因纳入 Playwright 驱动，体积会比旧版更大。
 
 本地打包仍可用：
 
@@ -134,7 +142,7 @@ pnpm tauri:build
 | GET | `/api/auth/status` | 登录态（启动时也会探测） |
 | POST | `/api/auth/login` | Cookie 字符串 / JSON / 路径 / 浏览器导入 |
 | POST | `/api/auth/login/upload` | 上传 cookies.json |
-| POST | `/api/auth/login/qr` | 扫码登录（阻塞，需 Playwright） |
+| POST | `/api/auth/login/qr` | 扫码登录（阻塞；需本机 Google Chrome + 内置 Playwright） |
 | POST | `/api/auth/reset-guard` | 重置本机熔断 |
 | GET | `/api/items` | 商品列表 |
 | GET | `/api/items/{id}` | 商品详情 |

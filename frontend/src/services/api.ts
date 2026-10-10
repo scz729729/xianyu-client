@@ -17,7 +17,10 @@ export type ApiResult<T = unknown> = {
 export function getErrorMessage(err: unknown): string {
   if (axios.isAxiosError(err)) {
     const ax = err as AxiosError<ApiResult>;
-    return ax.response?.data?.error || ax.message || "网络错误";
+    const body = ax.response?.data;
+    const parts = [body?.error, body?.hint].filter(Boolean);
+    if (parts.length) return parts.join(" — ");
+    return ax.message || "网络错误";
   }
   if (err instanceof Error) return err.message;
   return String(err);

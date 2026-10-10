@@ -70,8 +70,8 @@ async def login_upload(cookie_file: UploadFile = File(...)) -> ApiResponse:
 def login_qr(body: Optional[QrLoginRequest] = None) -> ApiResponse:
     """Trigger Playwright QR login (blocking; may take up to timeout seconds).
 
-    Note: this holds the HTTP connection open while Playwright waits for scan.
-    For long waits, prefer running backend locally with an extended client timeout.
+    Requires system Google Chrome + bundled Playwright driver.
+    Holds the HTTP connection open while waiting for scan (client timeout ~120s).
     """
     timeout = body.timeout if body else None
     try:
@@ -83,6 +83,8 @@ def login_qr(body: Optional[QrLoginRequest] = None) -> ApiResponse:
         )
         return ApiResponse(ok=True, data=result)
     except Exception as e:
+        # Service already maps Playwright/Chrome/timeout into Chinese GoofishError
+        # messages; re-raise so global handlers return {ok:false, error:...}.
         add_log(
             "auth.login.qr",
             params_summary=summarize_params({"timeout": timeout}),

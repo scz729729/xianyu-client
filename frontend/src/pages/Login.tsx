@@ -20,6 +20,10 @@ export default function LoginPage() {
   const [cookie, setCookie] = useState("");
   const [loading, setLoading] = useState(false);
 
+  const showError = (text: string) => {
+    message.error({ content: text, duration: 10 });
+  };
+
   const run = async (fn: () => Promise<api.ApiResult>) => {
     setLoading(true);
     try {
@@ -28,10 +32,11 @@ export default function LoginPage() {
         message.success("登录态已导入");
         await refreshAll();
       } else {
-        message.error(res.error || "失败");
+        const parts = [res.error, res.hint].filter(Boolean);
+        showError(parts.join(" — ") || "失败");
       }
     } catch (e) {
-      message.error(api.getErrorMessage(e));
+      showError(api.getErrorMessage(e));
     } finally {
       setLoading(false);
     }
@@ -99,8 +104,16 @@ export default function LoginPage() {
       <Divider />
       <Typography.Title level={5}>扫码登录</Typography.Title>
       <Typography.Paragraph type="secondary">
-        将启动 Playwright 浏览器并阻塞等待扫码（最长约 120s）。需本机已安装 Chromium。
+        点击后会拉起本机 <Typography.Text strong>Google Chrome</Typography.Text>{" "}
+        窗口显示二维码，请用闲鱼 App 扫码并在手机上确认（最长约 120s）。需已安装
+        Google Chrome；桌面安装包已内置 Playwright 驱动（不附带完整 Chromium）。
       </Typography.Paragraph>
+      <Alert
+        type="warning"
+        showIcon
+        style={{ marginBottom: 12 }}
+        message="未安装 Chrome 时扫码会失败；也可改用上方 Cookie / 浏览器导入。"
+      />
       <Button loading={loading} onClick={() => run(() => api.loginQr())}>
         开始扫码登录
       </Button>

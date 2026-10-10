@@ -148,9 +148,109 @@ class XianyuService:
         # from_browser
         return auth_login_mod.login(browser=browser)
 
+    @staticmethod
+    def _chrome_available() -> bool:
+        """Best-effort check for system Google Chrome (channel=chrome)."""
+        import platform
+        import shutil
+
+        system = platform.system()
+        if system == "Darwin":
+            return (Path("/Applications/Google Chrome.app").exists()
+                    or shutil.which("google-chrome") is not None)
+        if system == "Windows":
+            roots = [
+                Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")),
+                Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")),
+                Path(os.environ.get("LOCALAPPDATA", "")),
+            ]
+            for root in roots:
+                if not str(root):
+                    continue
+                candidate = root / "Google" / "Chrome" / "Application" / "chrome.exe"
+                if candidate.exists():
+                    return True
+            return False
+        return (
+            shutil.which("google-chrome") is not None
+            or shutil.which("google-chrome-stable") is not None
+            or shutil.which("chrome") is not None
+        )
+
+    @staticmethod
+    def _format_qr_error(exc: BaseException) -> str:
+        """Map Playwright / Chrome / timeout failures to readable Chinese errors."""
+        msg = str(exc) or type(exc).__name__
+        low = msg.lower()
+        name = type(exc).__name__
+        if isinstance(exc, (ImportError, ModuleNotFoundError)) or (
+            "playwright" in low
+            and ("no module" in low or "cannot import" in low or "not found" in low)
+        ):
+            return (
+                "扫码登录失败：未找到 Playwright。"
+                "桌面版应已内置 Playwright；若仍报错请重装本应用，"
+                "或改用「粘贴 Cookie / 上传 cookies.json / 从本机浏览器导入」。"
+                f" 原始错误：{msg}"
+            )
+        chrome_missing = (
+            "executable doesn't exist" in low
+            or "chromium distribution 'chrome'" in low
+            or (
+                "chrome" in low
+                and (
+                    "not found" in low
+                    or "doesn't exist" in low
+                    or "no such file" in low
+                    or "distribution" in low
+                )
+            )
+        )
+        if chrome_missing:
+            return (
+                "扫码登录失败：未找到本机 Google Chrome。"
+                "请先安装 Google Chrome（https://www.google.com/chrome/），"
+                "安装后重试扫码。原始错误：" + msg
+            )
+        if "timeout" in low or "超时" in msg or name in {"TimeoutError", "asyncio.TimeoutError"}:
+            return (
+                "扫码登录超时：未在限定时间内完成扫码确认。"
+                "请用闲鱼 App 扫描 Chrome 窗口中的二维码并在手机上确认，然后重试。"
+                f" 原始错误：{msg}"
+            )
+        return f"扫码登录失败：{msg}"
+
     def login_qr(self, timeout: Optional[int] = None) -> dict[str, Any]:
         """Blocking QR login via Playwright (may take up to timeout seconds)."""
-        return auth_login_mod.login(qr=True, qr_timeout=timeout)
+        try:
+            import playwright  # noqa: F401
+            from playwright.async_api import async_playwright  # noqa: F401
+        except Exception as e:  # noqa: BLE001
+            raise GoofishError(self._format_qr_error(e)) from e
+
+        if not self._chrome_available():
+            raise GoofishError(
+                "扫码登录失败：未找到本机 Google Chrome。"
+                "请先安装 Google Chrome（https://www.google.com/chrome/），安装后重试；"
+                "也可改用「粘贴 Cookie / 上传 cookies.json / 从本机浏览器导入」。"
+            )
+
+        try:
+            return auth_login_mod.login(qr=True, qr_timeout=timeout)
+        except AuthRequiredError as e:
+            # goofish-cli login_via_qr swallows Playwright failures and returns [];
+            # login() then raises AuthRequiredError about missing cookie fields.
+            raise GoofishError(
+                "扫码登录未完成：未拿到有效 Cookie。"
+                "可能原因：超时未扫码、手机未确认、Chrome 窗口被关闭，"
+                "或 Playwright 启动失败。"
+                "请确认已安装 Google Chrome，用闲鱼 App 扫码并确认后重试。"
+                f" 原始错误：{e}"
+            ) from e
+        except GoofishError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            raise GoofishError(self._format_qr_error(e)) from e
 
     def reset_guard(self) -> dict[str, bool]:
         return auth_reset_mod.reset_guard()

@@ -8,13 +8,22 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 block_cipher = None
 root = Path(SPECPATH).resolve().parent
 
-# Package data (JS signer etc.) from goofish-cli; do NOT collect Playwright browsers.
-goofish_datas = collect_data_files("goofish_cli", includes=["**/*.js", "**/*.json", "**/*.yaml", "**/*.yml"])
+# Package data (JS signer etc.) from goofish-cli.
+goofish_datas = collect_data_files(
+    "goofish_cli", includes=["**/*.js", "**/*.json", "**/*.yaml", "**/*.yml"]
+)
+
+# Playwright Python package + Node driver (required for QR login).
+# Browser binaries are NOT bundled: goofish-cli uses channel="chrome"
+# (system Google Chrome). collect_data_files picks up playwright/driver/.
+playwright_datas = collect_data_files("playwright")
+playwright_imports = collect_submodules("playwright")
 
 hiddenimports = sorted(
     set(
         collect_submodules("uvicorn")
         + collect_submodules("backend")
+        + playwright_imports
         + [
             "goofish_cli",
             "goofish_cli.core",
@@ -23,6 +32,8 @@ hiddenimports = sorted(
             "goofish_cli.core.guard",
             "goofish_cli.core.local_state",
             "goofish_cli.core.mtop",
+            "goofish_cli.core.browser",
+            "goofish_cli.core.qr_login",
             "goofish_cli.commands",
             "goofish_cli.commands.auth",
             "goofish_cli.commands.auth.login",
@@ -37,17 +48,21 @@ hiddenimports = sorted(
             "pydantic",
             "multipart",
             "aiofiles",
+            "greenlet",
+            "pyee",
+            "playwright",
+            "playwright.sync_api",
+            "playwright.async_api",
+            "playwright._impl",
+            "playwright._impl._driver",
+            "playwright._impl._api_structures",
+            "playwright._impl._browser_type",
         ]
     )
 )
 
-# Exclude Playwright and heavy optional stacks — QR login needs a system browser
-# + playwright install on the user machine; do not ship browsers in the sidecar.
+# Do NOT exclude playwright — QR login needs the package + driver.
 excludes = [
-    "playwright",
-    "playwright.async_api",
-    "playwright.sync_api",
-    "playwright._impl",
     "tkinter",
     "matplotlib",
     "numpy",
@@ -63,11 +78,11 @@ a = Analysis(
     [str(root / "backend" / "sidecar_entry.py")],
     pathex=[str(root)],
     binaries=[],
-    datas=goofish_datas,
+    datas=goofish_datas + playwright_datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    hookspath=[str(root / "backend" / "hooks")],
     hooksconfig={},
-    runtime_hooks=[],
+    runtime_hooks=[str(root / "backend" / "hooks" / "pyi_rth_playwright.py")],
     excludes=excludes,
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

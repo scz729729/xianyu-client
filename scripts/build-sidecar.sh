@@ -25,6 +25,19 @@ fi
 
 echo "[build-sidecar] target=$TARGET"
 python3 -m pip install -q pyinstaller
+
+# Playwright: QR login uses channel="chrome" (system Google Chrome).
+# We still need the Playwright Python package + its Node driver inside the
+# sidecar (collected by pyinstaller.spec). Browser binaries are NOT copied
+# into the bundle (size). install-deps may no-op on macOS runners.
+echo "[build-sidecar] ensuring playwright driver tooling..."
+python3 -c "import playwright; print('playwright', getattr(playwright, '__version__', '?'))" \
+  || { echo "ERROR: playwright not importable; install backend/requirements.txt first"; exit 1; }
+python3 -m playwright install-deps 2>/dev/null || echo "[build-sidecar] playwright install-deps skipped/noop"
+# Optional: download chromium for CI sanity only — NOT bundled into sidecar.
+# Runtime QR login uses system Chrome via channel=chrome.
+python3 -m playwright install 2>/dev/null || echo "[build-sidecar] playwright install skipped/noop"
+
 python3 -m PyInstaller --noconfirm --clean backend/pyinstaller.spec
 
 OUT_DIR="$ROOT/src-tauri/binaries"
