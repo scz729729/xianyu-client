@@ -71,7 +71,7 @@ def setup_logging() -> None:
         rotation="10 MB",
         retention=7,
         encoding="utf-8",
-        enqueue=True,
+        enqueue=False,  # True uses multiprocessing -> re-exec loop in frozen app
         backtrace=True,
         diagnose=False,
     )
