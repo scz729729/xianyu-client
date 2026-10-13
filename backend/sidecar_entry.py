@@ -21,6 +21,16 @@ if __name__ == "__main__":
 DEPTH_ENV = "XIANYU_SIDECAR_DEPTH"
 
 
+def _err(msg: str) -> None:
+    """Windowed (console=False) Windows builds have sys.stderr = None."""
+    stream = sys.stderr or sys.__stderr__
+    if stream is not None:
+        try:
+            stream.write(msg)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _handle_reexec() -> None:
     """Never let a re-exec of the frozen binary start a second server.
 
@@ -35,11 +45,18 @@ def _handle_reexec() -> None:
         sys.argv = ["-c", *sys.argv[3:]]
         os.environ[DEPTH_ENV] = str(int(os.environ.get(DEPTH_ENV, "0") or 0) + 1)
         _prepare_env()
+        # windowed build: stdio is None even when the caller passed pipes
+        for fd, name in ((1, "stdout"), (2, "stderr")):
+            if getattr(sys, name) is None:
+                try:
+                    setattr(sys, name, open(fd, "w", encoding="utf-8", closefd=False))  # noqa: SIM115
+                except OSError:
+                    pass
         g = {"__name__": "__main__"}
         exec(compile(code, "<string>", "exec"), g)  # noqa: S102
         sys.exit(0)
     if os.environ.get(DEPTH_ENV):
-        sys.stderr.write(f"[xianyu-sidecar] refusing to start: {DEPTH_ENV}={os.environ[DEPTH_ENV]} (child re-exec)\n")
+        _err(f"[xianyu-sidecar] refusing to start: {DEPTH_ENV}={os.environ[DEPTH_ENV]} (child re-exec)\n")
         sys.exit(0)
 
 
@@ -129,7 +146,7 @@ def main() -> None:
     # Single-instance guard: if a backend already owns the port, exit quietly
     # instead of starting another heavy process.
     if _port_in_use(8000):
-        sys.stderr.write("[xianyu-sidecar] port 8000 already in use, exiting\n")
+        _err("[xianyu-sidecar] port 8000 already in use, exiting\n")
         sys.exit(0)
     _check_playwright()
     from backend.app.lifecycle import start_parent_watchdog

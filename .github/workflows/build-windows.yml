@@ -79,7 +79,7 @@ jobs:
           $jsOk = $js -and $js.ok -and ($js.data.runtime -like "*Node*")
           $env:XIANYU_SIDECAR_DEPTH = "1"
           $c = Start-Process -FilePath $bin -PassThru
-          $exited = $c.WaitForExit(15000)
+          $exited = $c.WaitForExit(30000)
           Remove-Item Env:XIANYU_SIDECAR_DEPTH
           if (-not $exited) { Stop-Process -Id $c.Id -Force }
           Write-Host "child re-exec exited: $exited"

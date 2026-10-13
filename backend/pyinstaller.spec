@@ -110,7 +110,7 @@ exe = EXE(
     runtime_tmpdir=None,
     # Windows: no console window (Tauri also spawns with CREATE_NO_WINDOW)
     console=sys.platform != "win32",
-    disable_windowed_traceback=False,
+    disable_windowed_traceback=True  # never block on an error dialog,
     argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
