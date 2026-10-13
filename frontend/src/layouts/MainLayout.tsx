@@ -1,3 +1,4 @@
+import { decodeNick } from "../services/nick";
 import { Layout, Menu, Tag, Space, Typography } from "antd";
 import {
   LoginOutlined,
@@ -53,7 +54,7 @@ export default function MainLayout() {
           <Space>
             {auth?.logged_in ? (
               <Tag color="success">
-                已登录 {auth.nick || auth.tracknick || auth.unb}
+                已登录 {decodeNick(auth.nick || auth.tracknick) || auth.unb}
                 {auth.valid ? "" : "（待校验）"}
               </Tag>
             ) : (

@@ -116,7 +116,6 @@ jobs:
         with:
           name: xianyu-client-macos
           path: |
-            src-tauri/target/release/bundle/dmg/**
-            src-tauri/target/release/bundle/macos/**
+            src-tauri/target/release/bundle/dmg/*.dmg
           if-no-files-found: error
           retention-days: 14

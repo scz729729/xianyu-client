@@ -104,6 +104,14 @@ def delete_item(item_id: str) -> ApiResponse:
                 error_type="RiskControlError",
                 data={"guard": guard},
             )
+        # Server-side status check: only 在售 items can be delisted.
+        listing = get_service().list_items(limit=100) or {}
+        match = next((i for i in listing.get("items", []) if str(i.get("item_id")) == str(item_id)), None)
+        if match is None:
+            return ApiResponse(ok=False, error="未在「我的商品」中找到该商品，无法下架", error_type="NotFound")
+        if match.get("status") != "在售":
+            return ApiResponse(ok=False, error=f"商品当前状态为「{match.get('status')}」，只有在售商品可以下架",
+                               error_type="InvalidState")
         result = get_service().delete_item(item_id)
         add_log("item.delete", params_summary=summarize_params(params), success=True)
         return ApiResponse(ok=True, data=result)

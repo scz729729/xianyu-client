@@ -1,3 +1,4 @@
+import { decodeNick } from "../services/nick";
 import { useEffect, useRef, useState } from "react";
 import {
   Card,
@@ -137,7 +138,7 @@ export default function LoginPage() {
         </Descriptions.Item>
         <Descriptions.Item label="unb">{auth?.unb || "-"}</Descriptions.Item>
         <Descriptions.Item label="昵称">
-          {auth?.nick || auth?.tracknick || "-"}
+          {decodeNick(auth?.nick || auth?.tracknick) || "-"}
         </Descriptions.Item>
         <Descriptions.Item label="有效性">{auth?.valid ? "有效" : "未知/无效"}</Descriptions.Item>
         <Descriptions.Item label="Cookie 路径">{auth?.cookie_path || "-"}</Descriptions.Item>

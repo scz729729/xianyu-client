@@ -25,6 +25,34 @@ from goofish_cli.core.local_state import read_json
 from goofish_cli.core.session import DEFAULT_COOKIE_PATH, Session, resolve_cookie_path
 
 
+def decode_nick(value: Any) -> str:
+    """Cookie nicks (tracknick/_nk_) are URL-encoded and sometimes \\uXXXX escaped."""
+    import re
+    from urllib.parse import unquote
+
+    if not value:
+        return ""
+    text = str(value)
+    try:
+        text = unquote(text, errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
+    if "\\u" in text:
+        text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text)
+    return text
+
+
+def normalize_img_url(url: Any) -> str:
+    """alicdn picUrl is often protocol-relative ('//img.alicdn.com/...') or http;
+    inside Tauri that resolves to tauri://img.alicdn.com and breaks."""
+    u = str(url or "").strip()
+    if u.startswith("//"):
+        return "https:" + u
+    if u.startswith("http://"):
+        return "https://" + u[len("http://"):]
+    return u
+
+
 def _account_key(account: str) -> str:
     return hashlib.sha256(account.encode()).hexdigest()
 
@@ -71,7 +99,7 @@ class XianyuService:
             base = {
                 "logged_in": True,
                 "unb": session.unb,
-                "tracknick": session.tracknick,
+                "tracknick": decode_nick(session.tracknick),
                 "nick": "",
                 "valid": False,
                 "cookie_path": str(path),
@@ -81,7 +109,7 @@ class XianyuService:
                 result = auth_status_mod.status()
                 base.update(
                     {
-                        "nick": result.get("nick", ""),
+                        "nick": decode_nick(result.get("nick", "")),
                         "valid": bool(result.get("valid")),
                         "error": result.get("error"),
                     }
@@ -255,7 +283,7 @@ class XianyuService:
             "source": "qr",
             "path": str(target),
             "unb": flat.get("unb", ""),
-            "tracknick": flat.get("tracknick", ""),
+            "tracknick": decode_nick(flat.get("tracknick", "")),
             "cookies_count": len(flat),
         }
 
@@ -263,7 +291,11 @@ class XianyuService:
         return auth_reset_mod.reset_guard()
 
     def list_items(self, limit: int = 50) -> dict[str, Any]:
-        return item_list_mod.list_items(limit=limit)
+        data = item_list_mod.list_items(limit=limit)
+        for it in (data or {}).get("items", []) if isinstance(data, dict) else []:
+            it["image_url"] = normalize_img_url(it.get("image_url", ""))
+            it["on_sale"] = it.get("status") == "在售"
+        return data
 
     def get_item(self, item_id: str) -> dict[str, Any]:
         return item_get_mod.get(item_id)

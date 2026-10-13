@@ -9,7 +9,7 @@ from pathlib import Path
 
 from loguru import logger
 
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.2.2"
 LOG_DIR = Path.home() / ".xianyu-client" / "logs"  # Windows: %USERPROFILE%\.xianyu-client\logs
 LOG_FILE = LOG_DIR / "app.log"
 
