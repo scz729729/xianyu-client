@@ -12,6 +12,7 @@ from fastapi import APIRouter, File, UploadFile
 from backend.app.db import add_log, summarize_params
 from backend.app.models.schemas import ApiResponse, LoginRequest, QrLoginRequest
 from backend.app.services import get_service
+from goofish_cli.core.errors import GoofishError
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -57,7 +58,10 @@ async def login_upload(cookie_file: UploadFile = File(...)) -> ApiResponse:
     """Import cookie from an uploaded JSON file."""
     params = {"source": "upload", "filename": cookie_file.filename}
     try:
-        content = (await cookie_file.read()).decode("utf-8")
+        raw = await cookie_file.read(2 * 1024 * 1024 + 1)
+        if len(raw) > 2 * 1024 * 1024:
+            raise GoofishError("cookies.json 过大（上限 2MB）")
+        content = raw.decode("utf-8")
         result = get_service().login(cookie_json=content)
         add_log("auth.login", params_summary=summarize_params(params), success=True)
         return ApiResponse(ok=True, data=result)
@@ -73,33 +77,58 @@ async def login_upload(cookie_file: UploadFile = File(...)) -> ApiResponse:
 
 _qr_tasks: dict[str, dict] = {}
 _qr_lock = threading.Lock()
+_QR_MAX_TIMEOUT = 600
+_QR_GRACE = 90  # seconds beyond timeout before a stuck worker is declared dead
+
+
+def _expire_tasks() -> None:
+    """Called under _qr_lock: fail stuck tasks, drop finished ones older than 10 min."""
+    now = time.time()
+    for tid in list(_qr_tasks):
+        t = _qr_tasks[tid]
+        age = now - t["started_at"]
+        if t["status"] == "pending" and age > t["timeout"] + _QR_GRACE:
+            t.update(status="failed", error="扫码任务超时未结束（worker 卡死），请重试", stage="超时")
+            logger.error(f"[qr] task {tid} watchdog-expired after {age:.0f}s")
+        elif t["status"] != "pending" and age > 600:
+            del _qr_tasks[tid]
 
 
 @router.post("/login/qr")
 def login_qr(body: Optional[QrLoginRequest] = None) -> ApiResponse:
-    """Start async QR login; poll GET /login/qr/{task_id}."""
-    timeout = (body.timeout if body else None) or 180
+    """Start async QR login; poll GET /login/qr/{task_id}. Only one task at a time."""
+    timeout = int((body.timeout if body else None) or 180)
+    timeout = max(30, min(timeout, _QR_MAX_TIMEOUT))
     with _qr_lock:
+        _expire_tasks()
         for tid, t in _qr_tasks.items():
             if t["status"] == "pending":
+                logger.info(f"[qr] reuse running task {tid}")
                 return ApiResponse(ok=True, data={"task_id": tid, **t})
         task_id = uuid.uuid4().hex[:12]
         _qr_tasks[task_id] = {"status": "pending", "stage": "准备中", "error": None,
                               "result": None, "timeout": timeout, "started_at": time.time()}
 
     def stage(s: str) -> None:
-        _qr_tasks[task_id]["stage"] = s
+        with _qr_lock:
+            if _qr_tasks.get(task_id, {}).get("status") == "pending":
+                _qr_tasks[task_id]["stage"] = s
 
     def worker() -> None:
         try:
             result = get_service().login_qr(timeout=timeout, on_stage=stage)
-            _qr_tasks[task_id].update(status="success", result=result, stage="完成")
+            with _qr_lock:
+                _qr_tasks[task_id].update(status="success", result=result, stage="完成")
             add_log("auth.login.qr", params_summary=summarize_params({"timeout": timeout}), success=True)
-        except Exception as e:  # noqa: BLE001
+        except BaseException as e:  # noqa: BLE001
             logger.exception(f"[qr] task {task_id} failed")
-            _qr_tasks[task_id].update(status="failed", error=str(e) or type(e).__name__)
-            add_log("auth.login.qr", params_summary=summarize_params({"timeout": timeout}),
-                    success=False, error=str(e))
+            with _qr_lock:
+                _qr_tasks[task_id].update(status="failed", error=str(e) or type(e).__name__)
+            try:
+                add_log("auth.login.qr", params_summary=summarize_params({"timeout": timeout}),
+                        success=False, error=str(e))
+            except Exception:  # noqa: BLE001
+                logger.exception("[qr] add_log failed")
 
     threading.Thread(target=worker, name=f"qr-{task_id}", daemon=True).start()
     logger.info(f"[qr] task {task_id} started timeout={timeout}")
@@ -108,10 +137,12 @@ def login_qr(body: Optional[QrLoginRequest] = None) -> ApiResponse:
 
 @router.get("/login/qr/{task_id}")
 def login_qr_status(task_id: str) -> ApiResponse:
-    t = _qr_tasks.get(task_id)
-    if not t:
-        return ApiResponse(ok=False, error=f"任务不存在：{task_id}", error_type="NotFound")
-    return ApiResponse(ok=True, data={"task_id": task_id, **t})
+    with _qr_lock:
+        _expire_tasks()
+        t = _qr_tasks.get(task_id)
+        if not t:
+            return ApiResponse(ok=False, error=f"任务不存在：{task_id}", error_type="NotFound")
+        return ApiResponse(ok=True, data={"task_id": task_id, **t})
 
 
 @router.post("/reset-guard")

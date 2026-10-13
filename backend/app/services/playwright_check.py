@@ -73,8 +73,17 @@ def driver_info() -> dict[str, Any]:
     }
 
 
+_selftest_ok: dict[str, Any] | None = None
+
+
 def selftest() -> dict[str, Any]:
-    """Launch system Chrome via Playwright, open about:blank, close. Raises on failure."""
+    """Launch system Chrome via Playwright, open about:blank, close. Raises on failure.
+
+    Cached after the first success so each QR attempt launches Chrome only once.
+    """
+    global _selftest_ok
+    if _selftest_ok is not None:
+        return _selftest_ok
     ensure_driver_executable()
     info = driver_info()
     logger.info(f"[pw-selftest] driver: {info}")
@@ -93,16 +102,19 @@ def selftest() -> dict[str, Any]:
         logger.info("[pw-selftest] starting playwright driver")
         async with async_playwright() as pw:
             logger.info("[pw-selftest] driver started; launching chrome (channel=chrome, headless)")
-            browser = await pw.chromium.launch(channel="chrome", headless=True)
-            logger.info(f"[pw-selftest] chrome launched version={browser.version}")
-            page = await browser.new_page()
-            await page.goto("about:blank")
-            logger.info("[pw-selftest] about:blank ok")
-            await browser.close()
-            logger.info("[pw-selftest] chrome closed")
+            browser = await pw.chromium.launch(channel="chrome", headless=True, timeout=30000)
+            try:
+                logger.info(f"[pw-selftest] chrome launched version={browser.version}")
+                page = await browser.new_page()
+                await page.goto("about:blank")
+                logger.info("[pw-selftest] about:blank ok")
+            finally:
+                await browser.close()
+                logger.info("[pw-selftest] chrome closed")
 
-    asyncio.run(_run())
-    return {"driver": info, "chrome": cp}
+    asyncio.run(asyncio.wait_for(_run(), timeout=60))
+    _selftest_ok = {"driver": info, "chrome": cp}
+    return _selftest_ok
 
 
 def login_qr_detailed(timeout: int, on_stage: Callable[[str], None] | None = None) -> list[dict[str, Any]]:
@@ -143,4 +155,6 @@ def login_qr_detailed(timeout: int, on_stage: Callable[[str], None] | None = Non
                 await asyncio.sleep(1.0)
             raise TimeoutError(f"{timeout}s 内未完成扫码确认")
 
-    return asyncio.run(_run())
+    # Hard cap: page setup (~60s) + scan window. Cancelling unwinds goofish_page,
+    # whose finally closes Chrome and removes the temp profile.
+    return asyncio.run(asyncio.wait_for(_run(), timeout=timeout + 60))

@@ -34,9 +34,7 @@ app = FastAPI(
     version=APP_VERSION,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
+ALLOWED_ORIGINS = [
         "http://localhost:5173",
         "http://127.0.0.1:5173",
         "http://localhost:1420",
@@ -44,13 +42,28 @@ app.add_middleware(
         "tauri://localhost",
         "https://tauri.localhost",
         "http://tauri.localhost",
-    ],
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 register_exception_handlers(app)
+
+
+@app.middleware("http")
+async def _origin_guard(request: Request, call_next):
+    # CORS alone does not stop "simple" cross-site POSTs (multipart forms) from
+    # a random web page hitting 127.0.0.1:8000. Reject foreign Origins outright.
+    origin = request.headers.get("origin")
+    if origin and origin not in ALLOWED_ORIGINS:
+        logger.warning(f"blocked request from origin {origin}: {request.method} {request.url.path}")
+        return JSONResponse(status_code=403, content={"ok": False, "error": "forbidden origin"})
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -78,11 +91,29 @@ def on_startup() -> None:
     log_startup_info()
     ensure_data_dir()
     init_db()
+    _cleanup_stale_profiles()
     # Probe login state early (no crash if missing)
     try:
         get_service().auth_status()
     except Exception:  # noqa: BLE001
         logger.exception("startup auth probe failed")
+
+
+def _cleanup_stale_profiles() -> None:
+    """Remove Chrome temp profiles left behind by killed runs (>1h old)."""
+    import shutil
+
+    parent = Path.home() / ".goofish-cli" / "profiles"
+    if not parent.is_dir():
+        return
+    now = time.time()
+    for d in parent.glob("chrome-*"):
+        try:
+            if d.is_dir() and now - d.stat().st_mtime > 3600:
+                shutil.rmtree(d, ignore_errors=True)
+                logger.info(f"removed stale chrome profile {d}")
+        except OSError:
+            pass
 
 
 @app.get("/api/health")
@@ -95,7 +126,7 @@ def health() -> ApiResponse:
 @app.post("/api/shutdown")
 def shutdown(request: Request):
     host = request.client.host if request.client else ""
-    if host not in ("127.0.0.1", "::1", "localhost"):
+    if host not in ("127.0.0.1", "::1", "localhost") or request.headers.get("x-xianyu-shutdown") != "1":
         return JSONResponse(status_code=403, content={"ok": False, "error": "forbidden"})
     logger.warning(f"shutdown requested by {host}")
     threading.Timer(0.3, lambda: os._exit(0)).start()
@@ -106,7 +137,7 @@ def run() -> None:
     import uvicorn
 
     # Pass the app object (not a module string) so PyInstaller onefile works.
-    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False)
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False, workers=1)
 
 
 if __name__ == "__main__":

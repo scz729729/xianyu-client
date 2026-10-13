@@ -38,7 +38,7 @@ fn http(method: &str, path: &str) -> Option<String> {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     let req = format!(
-        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Xianyu-Shutdown: 1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     );
     s.write_all(req.as_bytes()).ok()?;
     let mut buf = String::new();
@@ -77,9 +77,26 @@ fn kill_stale_by_port() {
     }
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "fastapi-server.exe"])
-            .status();
+        // Only kill the PID that LISTENs on our port, never every process by name.
+        if let Ok(out) = std::process::Command::new("netstat").args(["-ano", "-p", "TCP"]).output() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let needle = format!("127.0.0.1:{PORT}");
+            for line in text.lines() {
+                let cols: Vec<&str> = line.split_whitespace().collect();
+                if cols.len() >= 5 && cols[1] == needle && cols[3].eq_ignore_ascii_case("LISTENING") {
+                    let pid = cols[4];
+                    let name = std::process::Command::new("tasklist")
+                        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+                        .output()
+                        .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
+                        .unwrap_or_default();
+                    if name.contains("fastapi-server") {
+                        eprintln!("[sidecar] killing stale fastapi-server pid {pid}");
+                        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", pid]).status();
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -88,7 +105,7 @@ fn evict_stale_backend() {
         return;
     }
     let health = http("GET", "/api/health").unwrap_or_default();
-    let ours = health.contains("xianyu-client") || health.contains("goofish_cli");
+    let ours = health.contains("\"app\":\"xianyu-client\"") || health.contains("goofish_cli");
     if !ours {
         eprintln!("[sidecar] port {PORT} is used by another program; not touching it");
         return;
@@ -114,7 +131,10 @@ fn try_spawn_sidecar(app: &tauri::AppHandle) {
     }
     evict_stale_backend();
     match app.shell().sidecar("fastapi-server") {
-        Ok(cmd) => match cmd.spawn() {
+        Ok(cmd) => match cmd
+            .env("XIANYU_PARENT_PID", std::process::id().to_string())
+            .spawn()
+        {
             Ok((_rx, child)) => {
                 eprintln!("[sidecar] fastapi-server spawned pid {}", child.pid());
                 *app.state::<Sidecar>().0.lock().unwrap() = Some(child);
@@ -128,7 +148,14 @@ fn try_spawn_sidecar(app: &tauri::AppHandle) {
 fn kill_sidecar(app: &tauri::AppHandle) {
     if let Some(state) = app.try_state::<Sidecar>() {
         if let Some(child) = state.0.lock().unwrap().take() {
-            eprintln!("[sidecar] killing fastapi-server pid {}", child.pid());
+            eprintln!("[sidecar] stopping fastapi-server pid {}", child.pid());
+            // PyInstaller onefile: the spawned pid is the bootloader; SIGKILL on it
+            // would orphan the real server. Ask the server to exit first.
+            let _ = http("POST", "/api/shutdown");
+            for _ in 0..10 {
+                if !port_in_use() { break; }
+                std::thread::sleep(Duration::from_millis(100));
+            }
             let _ = child.kill();
         }
     }

@@ -66,15 +66,29 @@ jobs:
         # Produces src-tauri/binaries/fastapi-server-{aarch64|x86_64}-apple-darwin
         # Sidecar includes playwright Python package + driver (not full Chromium).
 
-      - name: Smoke-test sidecar (driver + logging)
+      - name: Smoke-test sidecar (no fork bomb, health OK)
         run: |
+          set -u
           BIN=$(ls src-tauri/binaries/fastapi-server-* | head -1)
-          "$BIN" & PID=$!
-          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/api/health && break; sleep 1; done
-          echo; echo "=== app.log ==="
-          cat ~/.xianyu-client/logs/app.log | head -40 || true
-          curl -s -XPOST http://127.0.0.1:8000/api/shutdown || kill $PID
-          sleep 2; kill $PID 2>/dev/null || true
+          "$BIN" > /tmp/sidecar.out 2>&1 & PID=$!
+          OK=0
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/api/health && { OK=1; break; }; sleep 1; done
+          echo; sleep 15
+          COUNT=$(pgrep -f fastapi-server | wc -l | tr -d ' ')
+          echo "fastapi-server processes after 15s: $COUNT"
+          ps aux | grep -i fastapi-server | grep -v grep || true
+          curl -sf http://127.0.0.1:8000/api/health || OK=0
+          # re-exec of the frozen binary must never start a 2nd server
+          XIANYU_SIDECAR_DEPTH=1 "$BIN" & CPID=$!
+          sleep 10
+          if kill -0 $CPID 2>/dev/null; then echo "child re-exec did not exit"; kill $CPID; OK=0; else echo "child re-exec exited ok"; fi
+          "$BIN" -c "print('reexec-ok')" | grep -q reexec-ok || { echo "-c emulation failed"; OK=0; }
+          echo "=== app.log ==="; head -60 ~/.xianyu-client/logs/app.log || true
+          echo "=== stdout ==="; tail -40 /tmp/sidecar.out || true
+          curl -s -XPOST -H 'X-Xianyu-Shutdown: 1' http://127.0.0.1:8000/api/shutdown || true
+          sleep 2; kill $PID 2>/dev/null || true; pkill -f fastapi-server || true
+          [ "$OK" = 1 ] || { echo "health check failed"; exit 1; }
+          [ "$COUNT" -le 2 ] || { echo "too many fastapi-server processes: $COUNT"; exit 1; }
 
       - name: Install JS deps
         run: |

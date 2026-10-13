@@ -18,6 +18,30 @@ import multiprocessing
 if __name__ == "__main__":
     multiprocessing.freeze_support()
 
+DEPTH_ENV = "XIANYU_SIDECAR_DEPTH"
+
+
+def _handle_reexec() -> None:
+    """Never let a re-exec of the frozen binary start a second server.
+
+    * ``fastapi-server -c <code> args...`` (deps like goofish-cli's
+      browser_cookie run ``[sys.executable, "-c", ...]``): emulate python -c
+      and exit.
+    * Any other launch while DEPTH_ENV is already set means we are a child of
+      a running sidecar -> exit immediately.
+    """
+    if len(sys.argv) >= 3 and sys.argv[1] == "-c":
+        code = sys.argv[2]
+        sys.argv = ["-c", *sys.argv[3:]]
+        os.environ[DEPTH_ENV] = str(int(os.environ.get(DEPTH_ENV, "0") or 0) + 1)
+        _prepare_env()
+        g = {"__name__": "__main__"}
+        exec(compile(code, "<string>", "exec"), g)  # noqa: S102
+        sys.exit(0)
+    if os.environ.get(DEPTH_ENV):
+        sys.stderr.write(f"[xianyu-sidecar] refusing to start: {DEPTH_ENV}={os.environ[DEPTH_ENV]} (child re-exec)\n")
+        sys.exit(0)
+
 
 def _prepare_env() -> None:
     if getattr(sys, "frozen", False):
@@ -36,6 +60,10 @@ def _prepare_env() -> None:
         if str(root) not in sys.path:
             sys.path.insert(0, str(root))
 
+
+if __name__ == "__main__":
+    _handle_reexec()
+    os.environ[DEPTH_ENV] = "1"  # inherited by every child process
 
 _prepare_env()
 
@@ -70,6 +98,9 @@ def main() -> None:
         sys.stderr.write("[xianyu-sidecar] port 8000 already in use, exiting\n")
         sys.exit(0)
     _check_playwright()
+    from backend.app.lifecycle import start_parent_watchdog
+
+    start_parent_watchdog()
     uvicorn.run(app, host="127.0.0.1", port=8000, reload=False, log_config=None)
 
 

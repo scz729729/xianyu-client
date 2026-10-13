@@ -23,9 +23,21 @@ export default function LoginPage() {
 
   const [qrState, setQrState] = useState<api.QrTask | null>(null);
   const pollRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false); // guards against double clicks / duplicate tasks
+  const [starting, setStarting] = useState(false);
 
-  useEffect(() => () => {
-    if (pollRef.current) window.clearInterval(pollRef.current);
+  const stopPoll = () => {
+    if (pollRef.current) window.clearTimeout(pollRef.current);
+    pollRef.current = null;
+  };
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPoll();
+    };
   }, []);
 
   const showError = (text: string) => {
@@ -40,44 +52,55 @@ export default function LoginPage() {
     });
   };
 
+  const finish = (err?: string) => {
+    stopPoll();
+    busyRef.current = false;
+    if (!mountedRef.current) return;
+    setQrState(null);
+    if (err) showError(err);
+  };
+
+  // Sequential polling (setTimeout chain): never more than one request in
+  // flight; transient network errors back off up to 5 tries, then stop.
+  const poll = (taskId: string, failures = 0) => {
+    pollRef.current = window.setTimeout(async () => {
+      if (!mountedRef.current) return;
+      try {
+        const r = await api.getQrLogin(taskId);
+        if (!mountedRef.current) return;
+        if (!r.ok || !r.data) return finish(r.error || "查询扫码任务失败");
+        setQrState(r.data);
+        if (r.data.status === "success") {
+          finish();
+          message.success("扫码登录成功");
+          await refreshAll();
+        } else if (r.data.status === "failed") {
+          finish(r.data.error || "扫码登录失败（无错误信息，请查看运行日志）");
+        } else {
+          poll(taskId, 0);
+        }
+      } catch (e) {
+        if (failures >= 4) return finish(api.getErrorMessage(e));
+        poll(taskId, failures + 1);
+      }
+    }, failures === 0 ? 1500 : Math.min(1500 * 2 ** failures, 15000));
+  };
+
   const startQr = async () => {
-    if (pollRef.current) window.clearInterval(pollRef.current);
+    if (busyRef.current) return;
+    busyRef.current = true;
+    stopPoll();
+    setStarting(true);
     try {
       const res = await api.startQrLogin(180);
-      if (!res.ok || !res.data) {
-        showError(res.error || JSON.stringify(res));
-        return;
-      }
-      const taskId = res.data.task_id;
+      if (!res.ok || !res.data) return finish(res.error || JSON.stringify(res));
+      if (!mountedRef.current) return;
       setQrState(res.data);
-      pollRef.current = window.setInterval(async () => {
-        try {
-          const r = await api.getQrLogin(taskId);
-          if (!r.ok || !r.data) {
-            window.clearInterval(pollRef.current!);
-            setQrState(null);
-            showError(r.error || "查询扫码任务失败");
-            return;
-          }
-          setQrState(r.data);
-          if (r.data.status === "success") {
-            window.clearInterval(pollRef.current!);
-            message.success("扫码登录成功");
-            setQrState(null);
-            await refreshAll();
-          } else if (r.data.status === "failed") {
-            window.clearInterval(pollRef.current!);
-            setQrState(null);
-            showError(r.data.error || "扫码登录失败（无错误信息，请查看运行日志）");
-          }
-        } catch (e) {
-          window.clearInterval(pollRef.current!);
-          setQrState(null);
-          showError(api.getErrorMessage(e));
-        }
-      }, 1500);
+      poll(res.data.task_id);
     } catch (e) {
-      showError(api.getErrorMessage(e));
+      finish(api.getErrorMessage(e));
+    } finally {
+      if (mountedRef.current) setStarting(false);
     }
   };
 
@@ -180,7 +203,7 @@ export default function LoginPage() {
           description={`当前阶段：${qrState.stage || "进行中"}`}
         />
       ) : null}
-      <Button loading={qrState?.status === "pending"} onClick={() => void startQr()}>
+      <Button loading={starting || qrState?.status === "pending"} disabled={starting || qrState?.status === "pending"} onClick={() => void startQr()}>
         开始扫码登录
       </Button>
     </Card>
