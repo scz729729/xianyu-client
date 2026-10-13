@@ -68,6 +68,21 @@ def register_exception_handlers(app: FastAPI) -> None:
             hint="账号可能触发平台风控，请冷却或使用 reset-guard",
         )
 
+    try:
+        from execjs import Error as ExecJSError
+    except Exception:  # noqa: BLE001
+        ExecJSError = None  # type: ignore[assignment]
+
+    if ExecJSError is not None:
+        @app.exception_handler(ExecJSError)
+        async def _execjs(request: Request, exc: Exception) -> JSONResponse:
+            return _payload(
+                error=f"签名脚本执行失败（JS 运行时异常）：{str(exc)[:300]}",
+                error_type="JSRuntimeError",
+                status_code=503,
+                hint="内置 Node 运行时不可用，请重装应用或查看运行日志",
+            )
+
     @app.exception_handler(PartialResultError)
     async def _partial(request: Request, exc: PartialResultError) -> JSONResponse:
         return _payload(

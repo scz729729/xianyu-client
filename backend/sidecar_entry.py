@@ -65,7 +65,41 @@ if __name__ == "__main__":
     _handle_reexec()
     os.environ[DEPTH_ENV] = "1"  # inherited by every child process
 
+def _setup_js_runtime() -> None:
+    """PyExecJS (goofish sign/device_id) needs Node. A GUI-launched app has no
+    node on PATH, so execjs falls back to macOS JavaScriptCore which cannot run
+    goofish's JS (require/const). Prefer the Node binary shipped inside the
+    Playwright driver; fall back to common system locations. That node is a
+    plain Node.js executable, not this sidecar, so it cannot re-exec us.
+    """
+    exe = "node.exe" if os.name == "nt" else "node"
+    dirs: list[Path] = []
+    if getattr(sys, "frozen", False):
+        meipass = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        dirs.append(meipass / "playwright" / "driver")
+    else:
+        try:
+            import importlib.util
+
+            spec = importlib.util.find_spec("playwright")
+            if spec and spec.origin:
+                dirs.append(Path(spec.origin).parent / "driver")
+        except Exception:  # noqa: BLE001
+            pass
+    if os.name == "nt":
+        dirs += [Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "nodejs"]
+    else:
+        dirs += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    path = os.environ.get("PATH", "")
+    found = [str(d) for d in dirs if (d / exe).is_file()]
+    if found:
+        os.environ["PATH"] = os.pathsep.join(found + ([path] if path else []))
+        os.environ["EXECJS_RUNTIME"] = "Node"
+        os.environ.setdefault("XIANYU_NODE_PATH", str(Path(found[0]) / exe))
+
+
 _prepare_env()
+_setup_js_runtime()
 
 import uvicorn
 

@@ -100,7 +100,10 @@ class XianyuService:
                 "cookie_path": str(path),
                 "error": str(e),
             }
-        except GoofishError as e:
+        except Exception as e:  # noqa: BLE001  (GoofishError, execjs errors, ...)
+            from loguru import logger
+
+            logger.error(f"auth_status failed: {type(e).__name__}: {str(e)[:300]}")
             return {
                 "logged_in": False,
                 "unb": "",

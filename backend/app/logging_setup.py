@@ -9,7 +9,7 @@ from pathlib import Path
 
 from loguru import logger
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 LOG_DIR = Path.home() / ".xianyu-client" / "logs"  # Windows: %USERPROFILE%\.xianyu-client\logs
 LOG_FILE = LOG_DIR / "app.log"
 
@@ -91,7 +91,7 @@ def log_startup_info() -> None:
     logger.info(f"xianyu-client sidecar v{APP_VERSION} starting, pid={os.getpid()}")
     logger.info(f"platform={platform.platform()} python={sys.version.split()[0]}")
     logger.info(f"frozen={getattr(sys, 'frozen', False)} executable={sys.executable} meipass={getattr(sys, '_MEIPASS', None)}")
-    for k in ("PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_DRIVER_PATH", "PLAYWRIGHT_NODEJS_PATH", "GOOFISH_HEADLESS"):
+    for k in ("EXECJS_RUNTIME", "XIANYU_NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH", "PLAYWRIGHT_DRIVER_PATH", "PLAYWRIGHT_NODEJS_PATH", "GOOFISH_HEADLESS"):
         logger.info(f"env {k}={os.environ.get(k)}")
     try:
         logger.info(f"playwright driver: {driver_info()}")

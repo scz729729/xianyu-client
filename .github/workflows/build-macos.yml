@@ -70,7 +70,8 @@ jobs:
         run: |
           set -u
           BIN=$(ls src-tauri/binaries/fastapi-server-* | head -1)
-          "$BIN" > /tmp/sidecar.out 2>&1 & PID=$!
+          # GUI-like minimal PATH (no node) to reproduce the Finder launch env
+          env PATH=/usr/bin:/bin:/usr/sbin:/sbin "$BIN" > /tmp/sidecar.out 2>&1 & PID=$!
           OK=0
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8000/api/health && { OK=1; break; }; sleep 1; done
           echo; sleep 15
@@ -83,6 +84,9 @@ jobs:
           sleep 10
           if kill -0 $CPID 2>/dev/null; then echo "child re-exec did not exit"; kill $CPID; OK=0; else echo "child re-exec exited ok"; fi
           "$BIN" -c "print('reexec-ok')" | grep -q reexec-ok || { echo "-c emulation failed"; OK=0; }
+          # execjs sign runtime must be Node (not JavaScriptCore); no Xianyu network call
+          JS=$(curl -s http://127.0.0.1:8000/api/diag/js); echo "diag/js: $JS"
+          echo "$JS" | grep -q '"ok":true' && echo "$JS" | grep -q 'Node' || { echo "execjs runtime check failed"; OK=0; }
           echo "=== app.log ==="; head -60 ~/.xianyu-client/logs/app.log || true
           echo "=== stdout ==="; tail -40 /tmp/sidecar.out || true
           curl -s -XPOST -H 'X-Xianyu-Shutdown: 1' http://127.0.0.1:8000/api/shutdown || true

@@ -123,6 +123,19 @@ def health() -> ApiResponse:
     return ApiResponse(ok=True, data=data)
 
 
+@app.get("/api/diag/js")
+def diag_js() -> ApiResponse:
+    """Local-only check that the execjs signing runtime works (no network)."""
+    import execjs
+
+    from goofish_cli.core.sign import generate_device_id
+
+    rt = execjs.get()
+    dev = generate_device_id("1234567890")
+    return ApiResponse(ok=True, data={"runtime": rt.name, "node": os.environ.get("XIANYU_NODE_PATH"),
+                                      "device_id_len": len(dev)})
+
+
 @app.post("/api/shutdown")
 def shutdown(request: Request):
     host = request.client.host if request.client else ""
