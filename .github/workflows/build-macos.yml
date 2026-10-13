@@ -87,6 +87,13 @@ jobs:
           # execjs sign runtime must be Node (not JavaScriptCore); no Xianyu network call
           JS=$(curl -s http://127.0.0.1:8000/api/diag/js); echo "diag/js: $JS"
           echo "$JS" | grep -q '"ok":true' && echo "$JS" | grep -q 'Node' || { echo "execjs runtime check failed"; OK=0; }
+          # search module must be bundled (lazy import). No cookies on runner -> fails at
+          # Session.load before Chrome launches; must not be ModuleNotFoundError.
+          T=$(curl -s -XPOST -H 'Content-Type: application/json' -d '{"keyword":"test"}' http://127.0.0.1:8000/api/search); echo "search start: $T"
+          TID=$(echo "$T" | python3 -c 'import sys,json;print((json.load(sys.stdin).get("data") or {}).get("task_id",""))')
+          sleep 5; S=$(curl -s http://127.0.0.1:8000/api/search/$TID); echo "search status: $S"
+          echo "$S" | grep -qiE "No module|ModuleNotFound|ImportError" && { echo "search module missing in bundle"; OK=0; }
+          echo "$S" | grep -q '"status":"pending"' && { echo "search unexpectedly launched/pending without cookies"; }
           echo "=== app.log ==="; head -60 ~/.xianyu-client/logs/app.log || true
           echo "=== stdout ==="; tail -40 /tmp/sidecar.out || true
           curl -s -XPOST -H 'X-Xianyu-Shutdown: 1' http://127.0.0.1:8000/api/shutdown || true

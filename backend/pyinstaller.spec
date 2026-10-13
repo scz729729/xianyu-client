@@ -23,6 +23,7 @@ hiddenimports = sorted(
     set(
         collect_submodules("uvicorn")
         + collect_submodules("backend")
+        + collect_submodules("goofish_cli")
         + playwright_imports
         + [
             "goofish_cli",
