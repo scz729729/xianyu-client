@@ -177,3 +177,50 @@ export async function getLogs(page = 1, pageSize = 50) {
 }
 
 export default api;
+
+export type SearchItem = {
+  item_id: string;
+  title: string;
+  price: string;
+  price_value?: number | null;
+  original_price?: string | null;
+  image_url?: string;
+  seller_nick?: string;
+  location?: string;
+  condition?: string | null;
+  badge?: string | null;
+  publish_time?: string | null;
+  url: string;
+};
+
+export type SearchResult = {
+  items: SearchItem[];
+  total: number;
+  total_raw: number;
+  pages_fetched?: number;
+  pages_total?: number | null;
+  result_kind?: string;
+  keyword: string;
+};
+
+export type SearchTask = {
+  task_id: string;
+  status: "pending" | "success" | "failed";
+  stage?: string;
+  error?: string | null;
+  warning?: string | null;
+  result?: SearchResult | null;
+};
+
+export async function startSearch(body: {
+  keyword: string; pages: number; price_min: number | null; price_max: number | null;
+  exclude: string[]; sort: string; headless: boolean;
+}) {
+  const { data } = await api.post<ApiResult<SearchTask>>("/api/search", body, { validateStatus: () => true });
+  return data;
+}
+
+export async function getSearch(id: string) {
+  const { data } = await api.get<ApiResult<SearchTask>>(`/api/search/${id}`);
+  return data;
+}

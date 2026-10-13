@@ -105,6 +105,10 @@ def login_qr(body: Optional[QrLoginRequest] = None) -> ApiResponse:
             if t["status"] == "pending":
                 logger.info(f"[qr] reuse running task {tid}")
                 return ApiResponse(ok=True, data={"task_id": tid, **t})
+        from backend.app.services.browser_lock import BROWSER_LOCK
+
+        if not BROWSER_LOCK.acquire(blocking=False):
+            return ApiResponse(ok=False, error="浏览器正被搜索占用，请等待搜索完成", error_type="Busy")
         task_id = uuid.uuid4().hex[:12]
         _qr_tasks[task_id] = {"status": "pending", "stage": "准备中", "error": None,
                               "result": None, "timeout": timeout, "started_at": time.time()}
@@ -129,6 +133,10 @@ def login_qr(body: Optional[QrLoginRequest] = None) -> ApiResponse:
                         success=False, error=str(e))
             except Exception:  # noqa: BLE001
                 logger.exception("[qr] add_log failed")
+        finally:
+            from backend.app.services.browser_lock import BROWSER_LOCK
+
+            BROWSER_LOCK.release()
 
     threading.Thread(target=worker, name=f"qr-{task_id}", daemon=True).start()
     logger.info(f"[qr] task {task_id} started timeout={timeout}")

@@ -4,6 +4,7 @@ import {
   LoginOutlined,
   ShoppingOutlined,
   PlusCircleOutlined,
+  SearchOutlined,
   HistoryOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -15,6 +16,7 @@ const { Header, Sider, Content } = Layout;
 const items = [
   { key: "/login", icon: <LoginOutlined />, label: "登录" },
   { key: "/items", icon: <ShoppingOutlined />, label: "商品" },
+  { key: "/search", icon: <SearchOutlined />, label: "搜索" },
   { key: "/publish", icon: <PlusCircleOutlined />, label: "发布" },
   { key: "/logs", icon: <HistoryOutlined />, label: "日志" },
 ];

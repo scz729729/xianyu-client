@@ -168,3 +168,8 @@ pnpm tauri:build
 ## License
 
 本仓库代码以 Apache-2.0 许可；上游 `goofish-cli` 亦为 Apache-2.0，请遵守其 NOTICE。
+
+## 搜索（v0.3.0，只读）
+- 「搜索」页：关键词、价格区间、排除词、页数（≤3）、排序（综合/价格↑↓，价格/排除/排序为客户端过滤）。
+- 后端 `POST /api/search` 启动异步任务，`GET /api/search/{task_id}` 轮询；同一时间只允许一个浏览器任务（与扫码登录互斥），两次搜索至少间隔 10s，单次硬超时 150s，熔断时拒绝。
+- 默认弹出 Chrome 窗口（goofish-cli 默认 headful，无头模式更易触发风控），可在页面打开「后台运行」。

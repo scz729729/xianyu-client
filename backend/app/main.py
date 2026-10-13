@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.db import ensure_data_dir, init_db
 from backend.app.errors import register_exception_handlers
 from backend.app.models.schemas import ApiResponse
-from backend.app.routers import auth, guard, items, logs, media
+from backend.app.routers import auth, guard, items, logs, media, search
 from backend.app.services import get_service
 
 app = FastAPI(
@@ -84,6 +84,7 @@ app.include_router(items.router)
 app.include_router(media.router)
 app.include_router(guard.router)
 app.include_router(logs.router)
+app.include_router(search.router)
 
 
 @app.on_event("startup")
