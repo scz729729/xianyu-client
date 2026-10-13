@@ -15,6 +15,19 @@ use tauri_plugin_shell::ShellExt;
 
 const PORT: u16 = 8000;
 
+/// Helper command that never flashes a console window on Windows.
+fn quiet_cmd(program: &str) -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut c = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 struct Sidecar(Mutex<Option<CommandChild>>);
 
 fn should_use_external_backend() -> bool {
@@ -55,7 +68,7 @@ fn port_in_use() -> bool {
 fn kill_stale_by_port() {
     #[cfg(unix)]
     {
-        if let Ok(out) = std::process::Command::new("lsof")
+        if let Ok(out) = quiet_cmd("lsof")
             .args(["-nP", &format!("-iTCP:{PORT}"), "-sTCP:LISTEN", "-Fpc"])
             .output()
         {
@@ -68,7 +81,7 @@ fn kill_stale_by_port() {
                     if c.contains("fastapi-server") {
                         if let Some(p) = &pid {
                             eprintln!("[sidecar] killing stale fastapi-server pid {p}");
-                            let _ = std::process::Command::new("kill").arg(p).status();
+                            let _ = quiet_cmd("kill").arg(p).status();
                         }
                     }
                 }
@@ -78,21 +91,21 @@ fn kill_stale_by_port() {
     #[cfg(windows)]
     {
         // Only kill the PID that LISTENs on our port, never every process by name.
-        if let Ok(out) = std::process::Command::new("netstat").args(["-ano", "-p", "TCP"]).output() {
+        if let Ok(out) = quiet_cmd("netstat").args(["-ano", "-p", "TCP"]).output() {
             let text = String::from_utf8_lossy(&out.stdout);
             let needle = format!("127.0.0.1:{PORT}");
             for line in text.lines() {
                 let cols: Vec<&str> = line.split_whitespace().collect();
                 if cols.len() >= 5 && cols[1] == needle && cols[3].eq_ignore_ascii_case("LISTENING") {
                     let pid = cols[4];
-                    let name = std::process::Command::new("tasklist")
+                    let name = quiet_cmd("tasklist")
                         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
                         .output()
                         .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase())
                         .unwrap_or_default();
                     if name.contains("fastapi-server") {
                         eprintln!("[sidecar] killing stale fastapi-server pid {pid}");
-                        let _ = std::process::Command::new("taskkill").args(["/F", "/T", "/PID", pid]).status();
+                        let _ = quiet_cmd("taskkill").args(["/F", "/T", "/PID", pid]).status();
                     }
                 }
             }

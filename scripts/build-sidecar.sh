@@ -24,21 +24,23 @@ if [[ -z "$TARGET" ]]; then
 fi
 
 echo "[build-sidecar] target=$TARGET"
-python3 -m pip install -q pyinstaller
+PY="${PYTHON:-python3}"
+command -v "$PY" >/dev/null 2>&1 || PY=python
+"$PY" -m pip install -q pyinstaller
 
 # Playwright: QR login uses channel="chrome" (system Google Chrome).
 # We still need the Playwright Python package + its Node driver inside the
 # sidecar (collected by pyinstaller.spec). Browser binaries are NOT copied
 # into the bundle (size). install-deps may no-op on macOS runners.
 echo "[build-sidecar] ensuring playwright driver tooling..."
-python3 -c "import playwright; print('playwright', getattr(playwright, '__version__', '?'))" \
+"$PY" -c "import playwright; print('playwright', getattr(playwright, '__version__', '?'))" \
   || { echo "ERROR: playwright not importable; install backend/requirements.txt first"; exit 1; }
-python3 -m playwright install-deps 2>/dev/null || echo "[build-sidecar] playwright install-deps skipped/noop"
+[[ -n "${SKIP_PW_INSTALL:-}" ]] || "$PY" -m playwright install-deps 2>/dev/null || echo "[build-sidecar] playwright install-deps skipped/noop"
 # Optional: download chromium for CI sanity only — NOT bundled into sidecar.
 # Runtime QR login uses system Chrome via channel=chrome.
-python3 -m playwright install 2>/dev/null || echo "[build-sidecar] playwright install skipped/noop"
+[[ -n "${SKIP_PW_INSTALL:-}" ]] || "$PY" -m playwright install 2>/dev/null || echo "[build-sidecar] playwright install skipped/noop"
 
-python3 -m PyInstaller --noconfirm --clean backend/pyinstaller.spec
+"$PY" -m PyInstaller --noconfirm --clean backend/pyinstaller.spec
 
 OUT_DIR="$ROOT/src-tauri/binaries"
 mkdir -p "$OUT_DIR"
@@ -48,6 +50,7 @@ if [[ "$TARGET" == *windows* ]]; then
   NAME="${NAME}.exe"
   SRC="${SRC}.exe"
 fi
+test -f "$SRC" || { echo "missing $SRC"; ls -la "$ROOT/dist" || true; exit 1; }
 cp -f "$SRC" "$OUT_DIR/$NAME"
 chmod +x "$OUT_DIR/$NAME" || true
 echo "[build-sidecar] wrote $OUT_DIR/$NAME"
