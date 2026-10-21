@@ -224,3 +224,99 @@ export async function getSearch(id: string) {
   const { data } = await api.get<ApiResult<SearchTask>>(`/api/search/${id}`);
   return data;
 }
+
+// ---------------------------------------------------------------- messages (read-only)
+export type Chat = {
+  cid: string;
+  peer_nick: string;
+  peer_user_id: string;
+  avatar: string;
+  item_id: string;
+  item_title: string;
+  item_image: string;
+  last_msg: string;
+  last_ts: number | null;
+  unread: number;
+  session_type: number;
+};
+
+export type ChatMessage = {
+  message_id: string;
+  sender: "me" | "peer";
+  sender_id: string;
+  sender_name: string;
+  time: number | null;
+  type: "text" | "image" | "card" | "system";
+  text: string;
+  images: string[];
+};
+
+export type WatchStatus = {
+  state: "stopped" | "connecting" | "connected" | "backoff" | "error";
+  running: boolean;
+  error: string | null;
+  seq: number;
+  reconnects: number;
+};
+
+export type ImEvent = {
+  seq: number;
+  event: "message" | "new_msg";
+  cid: string;
+  text?: string;
+  send_user_name?: string;
+  send_user_id?: string;
+  is_me?: boolean;
+  received_at: number;
+};
+
+const anyStatus = { validateStatus: () => true };
+
+export async function listChats(limit = 50) {
+  const { data } = await api.get<ApiResult<{ chats: Chat[]; has_more: boolean; note?: string }>>(
+    "/api/messages/chats", { params: { limit }, ...anyStatus });
+  return data;
+}
+
+export async function chatHistory(cid: string, before?: string | null, limit = 30) {
+  const { data } = await api.get<ApiResult<{ messages: ChatMessage[]; has_more: boolean; next_before: string | null }>>(
+    `/api/messages/chats/${encodeURIComponent(cid)}/history`, { params: { limit, before: before || undefined }, ...anyStatus });
+  return data;
+}
+
+export async function watchStart() {
+  const { data } = await api.post<ApiResult<WatchStatus>>("/api/messages/watch/start", null, anyStatus);
+  return data;
+}
+
+export async function watchStop() {
+  const { data } = await api.post<ApiResult<WatchStatus>>("/api/messages/watch/stop", null, anyStatus);
+  return data;
+}
+
+export async function imEvents(after: number) {
+  const { data } = await api.get<ApiResult<{ events: ImEvent[]; seq: number; status: WatchStatus }>>(
+    "/api/messages/events", { params: { after }, timeout: 15000 });
+  return data;
+}
+
+type TauriInternals = { invoke: (cmd: string, args?: unknown) => Promise<unknown> };
+
+export async function notify(title: string, body: string): Promise<void> {
+  const w = window as unknown as { __TAURI_INTERNALS__?: TauriInternals };
+  const t = w.__TAURI_INTERNALS__;
+  try {
+    if (t) {
+      let granted = (await t.invoke("plugin:notification|is_permission_granted")) as boolean | null;
+      if (!granted) granted = (await t.invoke("plugin:notification|request_permission")) === "granted";
+      if (granted) await t.invoke("plugin:notification|notify", { options: { title, body } });
+      return;
+    }
+    if ("Notification" in window) {
+      if (Notification.permission === "default") await Notification.requestPermission();
+      if (Notification.permission === "granted") new Notification(title, { body });
+    }
+  } catch {
+    /* notifications are best-effort */
+  }
+}

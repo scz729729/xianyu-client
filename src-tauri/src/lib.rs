@@ -178,6 +178,7 @@ fn kill_sidecar(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(Sidecar(Mutex::new(None)))
         .setup(|app| {
             try_spawn_sidecar(app.handle());

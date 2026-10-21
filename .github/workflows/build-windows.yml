@@ -77,6 +77,23 @@ jobs:
           try { $js = Invoke-RestMethod http://127.0.0.1:8000/api/diag/js -TimeoutSec 30 } catch { Write-Host "diag/js error: $_" }
           Write-Host ("diag/js: " + ($js | ConvertTo-Json -Compress))
           $jsOk = $js -and $js.ok -and ($js.data.runtime -like "*Node*")
+          $msgOk = $true
+          foreach ($path in @("/api/messages/chats", "/api/messages/chats/123/history")) {
+            $r = curl.exe -s "http://127.0.0.1:8000$path"
+            Write-Host "${path}: $r"
+            if (-not ($r -match "AuthRequiredError")) { $msgOk = $false }
+          }
+          $r = curl.exe -s -X POST http://127.0.0.1:8000/api/messages/watch/start
+          Write-Host "watch/start: $r"
+          if (-not ($r -match "AuthRequiredError")) { $msgOk = $false }
+          curl.exe -s -X POST http://127.0.0.1:8000/api/messages/watch/stop | Out-Null
+          $st = Invoke-RestMethod http://127.0.0.1:8000/api/messages/watch/status
+          Write-Host ("watch/status: " + ($st | ConvertTo-Json -Compress))
+          if ($st.data.running) { $msgOk = $false }
+          Start-Sleep 3
+          $count2 = @(Get-Process -Name "fastapi-server*" -ErrorAction SilentlyContinue).Count
+          Write-Host "fastapi-server processes after message checks: $count2"
+          if ($count2 -gt 2) { $msgOk = $false }
           $env:XIANYU_SIDECAR_DEPTH = "1"
           $c = Start-Process -FilePath $bin -PassThru
           $exited = $c.WaitForExit(30000)
@@ -92,6 +109,7 @@ jobs:
           if ($count -gt 2) { throw "too many fastapi-server processes: $count" }
           if (-not $jsOk) { throw "execjs runtime is not Node" }
           if (-not $exited) { throw "XIANYU_SIDECAR_DEPTH=1 child did not exit" }
+          if (-not $msgOk) { throw "messages endpoint checks failed" }
 
       - name: Install JS deps
         run: |

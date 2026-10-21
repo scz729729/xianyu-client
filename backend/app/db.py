@@ -140,3 +140,57 @@ def summarize_params(params: dict[str, Any], *, max_len: int = 200) -> str:
     if len(text) > max_len:
         return text[: max_len - 3] + "..."
     return text
+
+
+# ---------------------------------------------------------------------------
+# Received IM messages (bounded)
+MAX_STORED_MESSAGES = 5000
+
+
+def init_messages_table() -> None:
+    with get_conn() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS im_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                received_at REAL NOT NULL,
+                cid TEXT,
+                msg_id TEXT,
+                event TEXT,
+                sender_id TEXT,
+                sender_name TEXT,
+                text TEXT,
+                raw TEXT
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_im_cid ON im_messages(cid, id DESC)")
+
+
+def save_message(ev: dict[str, Any]) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO im_messages (received_at, cid, msg_id, event, sender_id, sender_name, text, raw)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (ev.get("received_at"), ev.get("cid"), ev.get("msg_id"), ev.get("event"), ev.get("send_user_id"),
+             ev.get("send_user_name"), ev.get("text"), json.dumps(ev, ensure_ascii=False, default=str)[:8000]),
+        )
+        conn.execute(
+            "DELETE FROM im_messages WHERE id <= (SELECT MAX(id) FROM im_messages) - ?", (MAX_STORED_MESSAGES,)
+        )
+
+
+def list_saved_messages(limit: int = 200, cid: Optional[str] = None) -> list[dict[str, Any]]:
+    limit = min(500, max(1, limit))
+    with get_conn() as conn:
+        if cid:
+            rows = conn.execute("SELECT raw FROM im_messages WHERE cid = ? ORDER BY id DESC LIMIT ?", (cid, limit)).fetchall()
+        else:
+            rows = conn.execute("SELECT raw FROM im_messages ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    out = []
+    for r in reversed(rows):
+        try:
+            out.append(json.loads(r["raw"]))
+        except (TypeError, ValueError):
+            pass
+    return out

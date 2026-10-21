@@ -1,3 +1,4 @@
+import { startImPolling, stopImPolling } from "../stores/imStore";
 import { decodeNick } from "../services/nick";
 import { Layout, Menu, Tag, Space, Typography } from "antd";
 import {
@@ -5,6 +6,7 @@ import {
   ShoppingOutlined,
   PlusCircleOutlined,
   SearchOutlined,
+  MessageOutlined,
   HistoryOutlined,
 } from "@ant-design/icons";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -16,6 +18,7 @@ const { Header, Sider, Content } = Layout;
 const items = [
   { key: "/login", icon: <LoginOutlined />, label: "登录" },
   { key: "/items", icon: <ShoppingOutlined />, label: "商品" },
+  { key: "/messages", icon: <MessageOutlined />, label: "消息" },
   { key: "/search", icon: <SearchOutlined />, label: "搜索" },
   { key: "/publish", icon: <PlusCircleOutlined />, label: "发布" },
   { key: "/logs", icon: <HistoryOutlined />, label: "日志" },
@@ -29,6 +32,11 @@ export default function MainLayout() {
   useEffect(() => {
     void refreshAll();
   }, [refreshAll]);
+
+  useEffect(() => {
+    startImPolling();
+    return () => stopImPolling();
+  }, []);
 
   return (
     <Layout style={{ minHeight: "100%" }}>

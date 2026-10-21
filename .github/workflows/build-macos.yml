@@ -94,6 +94,21 @@ jobs:
           sleep 5; S=$(curl -s http://127.0.0.1:8000/api/search/$TID); echo "search status: $S"
           echo "$S" | grep -qiE "No module|ModuleNotFound|ImportError" && { echo "search module missing in bundle"; OK=0; }
           echo "$S" | grep -q '"status":"pending"' && { echo "search unexpectedly launched/pending without cookies"; }
+          # messages (read-only): no cookies -> clean Chinese auth error, no watcher thread/process leak
+          for P in /api/messages/chats /api/messages/chats/123/history; do
+            R=$(curl -s http://127.0.0.1:8000$P); echo "$P: $R"
+            echo "$R" | grep -q '请先到「登录」页扫码登录' || { echo "messages endpoint $P: unexpected response"; OK=0; }
+          done
+          R=$(curl -s -XPOST http://127.0.0.1:8000/api/messages/watch/start); echo "watch/start: $R"
+          echo "$R" | grep -q '请先到「登录」页扫码登录' || { echo "watch/start: unexpected"; OK=0; }
+          curl -s -XPOST http://127.0.0.1:8000/api/messages/watch/stop; echo
+          R=$(curl -s http://127.0.0.1:8000/api/messages/watch/status); echo "watch/status: $R"
+          echo "$R" | grep -q '"running":false' || { echo "watcher still running"; OK=0; }
+          curl -sf "http://127.0.0.1:8000/api/messages/events?after=0" >/dev/null || { echo "events endpoint failed"; OK=0; }
+          sleep 3
+          COUNT2=$(pgrep -f fastapi-server | wc -l | tr -d ' ')
+          echo "fastapi-server processes after message checks: $COUNT2"
+          [ "$COUNT2" -le 2 ] || { echo "process leak after message checks: $COUNT2"; OK=0; }
           echo "=== app.log ==="; head -60 ~/.xianyu-client/logs/app.log || true
           echo "=== stdout ==="; tail -40 /tmp/sidecar.out || true
           curl -s -XPOST -H 'X-Xianyu-Shutdown: 1' http://127.0.0.1:8000/api/shutdown || true

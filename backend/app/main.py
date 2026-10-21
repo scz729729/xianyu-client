@@ -25,7 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.db import ensure_data_dir, init_db
 from backend.app.errors import register_exception_handlers
 from backend.app.models.schemas import ApiResponse
-from backend.app.routers import auth, guard, items, logs, media, search
+from backend.app.routers import auth, guard, items, logs, media, messages, search
 from backend.app.services import get_service
 
 app = FastAPI(
@@ -85,6 +85,7 @@ app.include_router(media.router)
 app.include_router(guard.router)
 app.include_router(logs.router)
 app.include_router(search.router)
+app.include_router(messages.router)
 
 
 @app.on_event("startup")
@@ -92,6 +93,9 @@ def on_startup() -> None:
     log_startup_info()
     ensure_data_dir()
     init_db()
+    from backend.app.db import init_messages_table
+
+    init_messages_table()
     _cleanup_stale_profiles()
     # Probe login state early (no crash if missing)
     try:
@@ -115,6 +119,13 @@ def _cleanup_stale_profiles() -> None:
                 logger.info(f"removed stale chrome profile {d}")
         except OSError:
             pass
+
+
+@app.on_event("shutdown")
+def on_shutdown() -> None:
+    from backend.app.services.message_service import WATCHER
+
+    WATCHER.stop(timeout=3)
 
 
 @app.get("/api/health")
@@ -143,6 +154,12 @@ def shutdown(request: Request):
     if host not in ("127.0.0.1", "::1", "localhost") or request.headers.get("x-xianyu-shutdown") != "1":
         return JSONResponse(status_code=403, content={"ok": False, "error": "forbidden"})
     logger.warning(f"shutdown requested by {host}")
+    try:
+        from backend.app.services.message_service import WATCHER
+
+        WATCHER.stop(timeout=2)
+    except Exception:  # noqa: BLE001
+        logger.exception("watcher stop on shutdown failed")
     threading.Timer(0.3, lambda: os._exit(0)).start()
     return {"ok": True, "data": {"pid": os.getpid()}}
 
