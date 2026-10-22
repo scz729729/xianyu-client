@@ -84,7 +84,9 @@ export default function MessagesPage() {
   };
 
   // live events -> list preview + open pane
-  const lastSeen = useRef(0);
+  // Start from the store's current seq: events received before this page mounted
+  // are already reflected in the freshly loaded chat list (else unread double-counts).
+  const lastSeen = useRef(useImStore.getState().seq);
   useEffect(() => {
     const fresh = events.filter((e) => e.seq > lastSeen.current && e.event === "message");
     if (events.length) lastSeen.current = Math.max(lastSeen.current, events[events.length - 1].seq);

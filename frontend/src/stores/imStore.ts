@@ -28,6 +28,9 @@ export const useImStore = create<ImStore>((set) => ({
 
 let timer: number | null = null;
 let running = false;
+// First successful poll only establishes the baseline (don't notify history);
+// afterwards every new message notifies, including the very first one (seq 0 -> 1).
+let primed = false;
 
 export function startImPolling() {
   if (running) return;
@@ -48,11 +51,12 @@ export function startImPolling() {
           seq: r.data.seq,
           events: reset ? r.data.events.slice(-MAX_EVENTS) : [...st.events, ...fresh].slice(-MAX_EVENTS),
         });
-        if (st.notifyEnabled && st.seq > 0 && !reset) {
+        if (st.notifyEnabled && primed && !reset) {
           for (const e of fresh.filter((x) => x.event === "message" && !x.is_me).slice(-3)) {
             void api.notify(`闲鱼消息 · ${e.send_user_name || "新消息"}`, e.text || "[新消息]");
           }
         }
+        primed = true;
         next = r.data.status.running ? 2000 : 5000;
         void prev;
       }

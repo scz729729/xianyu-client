@@ -109,70 +109,144 @@ def _install_session_enricher() -> None:
     def wrapped(item: dict[str, Any], myid: str = "") -> dict[str, Any]:
         row = orig(item, myid)
         sess = item.get("session") or {}
-        user = sess.get("userInfo") or {}
-        row["avatar"] = _find(user, ("logo", "avatar", "headPic", "userAvatar")) or ""
-        row["item_id"] = row.get("item_id") or str(_find(sess, ("itemId",)) or "")
-        row["item_title"] = _find(sess, ("itemTitle", "title")) or ""
-        row["item_image"] = _find(sess, ("itemMainPic", "itemPic", "itemPicUrl", "mainPic")) or ""
+        peer = _peer_of(sess, myid)  # userInfo is sometimes ME
+        info = sess.get("itemInfo") or {}
+        row["avatar"] = peer.get("logo") or ""
+        row["fish_nick"] = peer.get("fishNick") or ""
+        row["item_id"] = row.get("item_id") or str(info.get("itemId") or (sess.get("attributeMap") or {}).get("itemId") or "")
+        row["item_title"] = ""
+        row["item_image"] = info.get("mainPic") or ""
         return row
 
     wrapped._xianyu_wrapped = True  # type: ignore[attr-defined]
     lc._parse_session = wrapped
 
 
-def list_chats(limit: int = 50, watch_secs: float = 3.0) -> dict[str, Any]:
-    require_session()
+def _peer_of(sess: dict[str, Any], myid: str) -> dict[str, Any]:
+    """session.sync puts ME in userInfo or ownerInfo (it varies per session).
+    Pick the participant that is not me; system sessions only have userInfo."""
+    user = sess.get("userInfo") or {}
+    owner = sess.get("ownerInfo") or {}
+    if sess.get("sessionType") == 1 and myid:
+        others = [p for p in (user, owner) if p.get("userId") and str(p["userId"]) != str(myid)]
+        if others:
+            return others[0]
+    return user
+
+
+def _parse_sync_session(item: dict[str, Any], myid: str) -> dict[str, Any]:
+    from goofish_cli.core.message_history import normalize_id, timestamp
+
+    sess = item.get("session") or {}
+    peer = _peer_of(sess, myid)
+    info = sess.get("itemInfo") or {}
+    attrs = sess.get("attributeMap") or {}
+    summary = (item.get("message") or {}).get("summary") or {}
+    return {
+        "cid": normalize_id(sess.get("sessionId")),
+        # nick is masked (a***b); fishNick is the real Xianyu display name
+        "peer_nick": _nick(peer.get("fishNick") or peer.get("nick")),
+        "peer_user_id": normalize_id(peer.get("userId")),
+        "avatar": _https(peer.get("logo")),
+        "item_id": str(info.get("itemId") or attrs.get("itemId") or ""),
+        "item_title": "",  # not present in session.sync
+        "item_image": _https(info.get("mainPic")),
+        "last_msg": summary.get("summary") or "",
+        "last_ts": timestamp(summary.get("ts")),
+        "unread": summary.get("unread") or 0,
+        "session_type": sess.get("sessionType", 0),
+        "metadata_status": "http",
+    }
+
+
+def list_chats(limit: int = 50, deep: bool = False) -> dict[str, Any]:
+    """Fast path (default): one mtop session.sync call (~1-2s).
+
+    goofish's list_chats additionally opens an IM WebSocket and reads one page
+    per session inside a fixed 30s budget; with ~20 personal chats it always
+    hits that budget (request took 42s on a real account, tail sessions 'stale').
+    Use deep=True only when sessions missing from the HTTP baseline matter.
+    """
+    session = require_session()
     now = time.monotonic()
+    key = (limit, deep)
     cached = _chats_cache.get("v")
-    if cached and now - _chats_cache.get("t", 0) < CHATS_MIN_INTERVAL and _chats_cache.get("limit") == limit:
+    if cached and now - _chats_cache.get("t", 0) < CHATS_MIN_INTERVAL and _chats_cache.get("key") == key:
         return {**cached, "cached": True}
     check_guard()
     _throttle("chats", CHATS_MIN_INTERVAL)
+    if deep:
+        result = _list_chats_deep(limit)
+    else:
+        from goofish_cli.core.mtop import call
+
+        raw = call(session, api="mtop.taobao.idlemessage.pc.session.sync", data={"fetchNum": limit},
+                   version="3.0", spm_cnt="a21ybx.im.0.0")
+        data = raw.get("data") or {}
+        chats = [_parse_sync_session(it, session.unb) for it in data.get("sessions") or []]
+        chats = [c for c in chats if c["cid"]]
+        chats.sort(key=lambda c: c["last_ts"] or 0, reverse=True)
+        result = {"chats": chats[:limit], "has_more": bool(data.get("hasMore")), "total": len(chats),
+                  "note": "仅 HTTP 会话列表（快速模式）"}
+    _chats_cache.update(v=result, t=time.monotonic(), key=key)
+    return result
+
+
+def _list_chats_deep(limit: int) -> dict[str, Any]:
     import goofish_cli.commands.message.list_chats as lc
 
     _install_session_enricher()
-    raw = lc.list_chats(fetch_num=limit, watch_secs=watch_secs, timeout=30.0)
+    raw = lc.list_chats(fetch_num=limit, watch_secs=3.0, timeout=30.0)
     chats = []
     for r in raw.get("sessions") or []:
-        ts = r.get("ts")
         chats.append({
             "cid": r.get("session_id", ""),
-            "peer_nick": _nick(r.get("peer_nick")),
+            "peer_nick": _nick(r.get("fish_nick") or r.get("peer_nick")),
             "peer_user_id": r.get("peer_user_id", ""),
             "avatar": _https(r.get("avatar")),
             "item_id": r.get("item_id", ""),
             "item_title": r.get("item_title", ""),
             "item_image": _https(r.get("item_image")),
             "last_msg": r.get("last_msg", ""),
-            "last_ts": ts,
+            "last_ts": r.get("ts"),
             "unread": r.get("unread") or 0,
             "session_type": r.get("session_type", 0),
             "metadata_status": r.get("metadata_status"),
         })
-    result = {"chats": chats[:limit], "has_more": raw.get("has_more"), "total": len(chats),
-              "note": raw.get("enumeration_note")}
-    _chats_cache.update(v=result, t=time.monotonic(), limit=limit)
-    return result
+    return {"chats": chats[:limit], "has_more": raw.get("has_more"), "total": len(chats),
+            "note": raw.get("enumeration_note")}
 
 
 # ---------------------------------------------------------------- history
-def _classify(payload: Any) -> dict[str, Any]:
+def _classify(payload: Any, fallback: str = "") -> dict[str, Any]:
+    """Map a decoded message payload to text/image/card/system.
+
+    Seen on a real account: 1 text, 2 image(pics[].url), 6 textCard, 14 tip(tip.tip),
+    17 transfer, 25/26 dxCard(item.main.exContent.title), 30 locationCard,
+    32 dynamicOperation(changeContent = another payload). `fallback` is the
+    server-side summary (content.custom.summary / extension.reminderContent).
+    """
     out: dict[str, Any] = {"type": "system", "text": "", "images": []}
     if not isinstance(payload, dict):
-        out["text"] = str(payload or "")
+        out["text"] = str(payload or fallback or "")
         return out
     ct = payload.get("contentType")
     text = payload.get("text")
+    if ct == 32 and isinstance((payload.get("dynamicOperation") or {}).get("changeContent"), dict):
+        return _classify(payload["dynamicOperation"]["changeContent"], fallback)
     if ct == 1 or (isinstance(text, dict) and text.get("text")):
         out.update(type="text", text=(text or {}).get("text", "") if isinstance(text, dict) else str(text))
     elif ct == 2 or payload.get("image"):
         pics = ((payload.get("image") or {}).get("pics")) or []
         out.update(type="image", text="[图片]", images=[_https(p.get("url")) for p in pics if isinstance(p, dict) and p.get("url")])
-    elif ct in (6, 7, 26, 32) or payload.get("itemCard") or payload.get("dxCard") or payload.get("card"):
-        title = _find(payload, ("title", "mainTitle", "content")) or "[卡片]"
-        out.update(type="card", text=str(title))
+    elif ct == 14 or isinstance(payload.get("tip"), dict):
+        out.update(type="system", text=str((payload.get("tip") or {}).get("tip") or fallback or "[提示]"))
+    elif ct in (6, 7, 25, 26) or payload.get("textCard") or payload.get("dxCard") or payload.get("itemCard") or payload.get("card"):
+        ex = ((((payload.get("dxCard") or {}).get("item") or {}).get("main") or {}).get("exContent") or {})
+        title = ex.get("title") or (payload.get("textCard") or {}).get("title") or _find(payload, ("title", "mainTitle", "content"))
+        out.update(type="card", text=str(title or fallback or "[卡片]"))
     else:
-        out.update(type="system", text=str(_find(payload, ("summary", "content", "title", "reminderContent")) or "[系统消息]"))
+        out.update(type="system", text=str(_find(payload, ("summary", "content", "title", "reminderContent")) or fallback or "[系统消息]"))
     return out
 
 
@@ -207,7 +281,10 @@ def history(cid: str, limit: int = 30, before: Optional[str] = None) -> dict[str
             p = parse_message(m, cid)
         except GoofishError:
             continue
-        c = _classify(p.get("message"))
+        raw_msg = m.get("message") or {}
+        fallback = (((raw_msg.get("content") or {}).get("custom") or {}).get("summary")
+                    or (raw_msg.get("extension") or {}).get("reminderContent") or "")
+        c = _classify(p.get("message"), str(fallback))
         msgs.append({
             "message_id": p.get("message_id"),
             "sender": "me" if p.get("send_user_id") == myid else "peer",

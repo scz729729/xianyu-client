@@ -1,7 +1,7 @@
 {
   "name": "xianyu-client",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.4.1",
   "description": "闲鱼桌面客户端（基于 goofish-cli）",
   "scripts": {
     "dev:frontend": "pnpm --dir frontend dev",

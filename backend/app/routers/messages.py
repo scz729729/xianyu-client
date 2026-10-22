@@ -14,8 +14,8 @@ router = APIRouter(prefix="/api/messages", tags=["messages"])
 
 
 @router.get("/chats")
-async def chats(limit: int = Query(default=50, ge=1, le=100)) -> ApiResponse:
-    data = await run_in_threadpool(ms.list_chats, limit)
+async def chats(limit: int = Query(default=50, ge=1, le=100), deep: bool = False) -> ApiResponse:
+    data = await run_in_threadpool(ms.list_chats, limit, deep)
     return ApiResponse(ok=True, data=data)
 
 

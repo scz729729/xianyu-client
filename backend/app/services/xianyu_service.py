@@ -81,6 +81,15 @@ class XianyuService:
             "cookie_path": str(self.cookie_path()),
         }
 
+    def local_unb(self) -> str:
+        """unb from the saved cookie file; no network, no browser refresh."""
+        try:
+            if self.cookie_path().exists():
+                return Session.load().unb or ""
+        except Exception:  # noqa: BLE001
+            pass
+        return ""
+
     def auth_status(self) -> dict[str, Any]:
         path = self.cookie_path()
         if not path.exists():
@@ -335,7 +344,13 @@ class XianyuService:
         return media_upload_mod.upload(path)
 
     def get_guard_status(self, account: str = "") -> dict[str, Any]:
-        """Read circuit + limiter state from ~/.goofish-cli/ (no invented get_guard_status)."""
+        """Read circuit + limiter state from ~/.goofish-cli/ (no invented get_guard_status).
+
+        goofish trips the circuit per account (write_operation uses account=unb),
+        so without an account a tripped circuit is invisible. Default to the
+        local cookie's unb (file read only, no network)."""
+        if not account:
+            account = self.local_unb()
         now = time.time()
         circuit_open = False
         remaining = 0

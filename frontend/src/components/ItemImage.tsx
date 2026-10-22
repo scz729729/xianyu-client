@@ -12,10 +12,23 @@ function normalizeUrl(u?: string) {
   return u;
 }
 
+// alicdn serves resized/transcoded copies via a suffix (also turns .heic into
+// jpeg). Originals are often ~1MB, far too big for a 48px thumbnail.
+function thumbUrl(u: string) {
+  try {
+    const h = new URL(u).hostname;
+    if (!/(^|\.)alicdn\.com$/.test(h) || /_\d+x\d+[^/]*\.(jpg|webp)$/i.test(u)) return u;
+    return `${u}_200x200.jpg`;
+  } catch {
+    return u;
+  }
+}
+
 // Direct load first (no Referer, alicdn hotlink check); on error fall back to
 // the backend proxy, then to a placeholder.
 export default function ItemImage({ url }: { url?: string }) {
-  const direct = normalizeUrl(url);
+  const original = normalizeUrl(url);
+  const direct = original ? thumbUrl(original) : "";
   const [src, setSrc] = useState(direct || PLACEHOLDER);
   const [stage, setStage] = useState(0);
   useEffect(() => {
@@ -30,7 +43,7 @@ export default function ItemImage({ url }: { url?: string }) {
       style={{ objectFit: "cover" }}
       referrerPolicy="no-referrer"
       fallback={PLACEHOLDER}
-      preview={direct ? { src } : false}
+      preview={original ? { src: original } : false}
       onError={() => {
         if (stage === 0 && direct) {
           setStage(1);

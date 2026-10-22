@@ -152,7 +152,7 @@ def main() -> None:
     from backend.app.lifecycle import start_parent_watchdog
 
     start_parent_watchdog()
-    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False, log_config=None)
+    uvicorn.run(app, host="127.0.0.1", port=8000, reload=False, log_config=None, access_log=False)
 
 
 if __name__ == "__main__":

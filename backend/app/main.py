@@ -75,7 +75,9 @@ async def _access_log(request: Request, call_next):
         logger.exception(f"{request.method} {request.url.path} crashed")
         raise
     ms = (time.perf_counter() - start) * 1000
-    if not request.url.path.startswith("/api/logs/runtime"):
+    path = request.url.path
+    if not (path.startswith("/api/logs/runtime") or path == "/api/messages/events"
+            or path == "/api/messages/watch/status") or response.status_code >= 400 or ms > 3000:
         logger.info(f"{request.method} {request.url.path} -> {response.status_code} {ms:.0f}ms")
     return response
 
@@ -97,11 +99,10 @@ def on_startup() -> None:
 
     init_messages_table()
     _cleanup_stale_profiles()
-    # Probe login state early (no crash if missing)
-    try:
-        get_service().auth_status()
-    except Exception:  # noqa: BLE001
-        logger.exception("startup auth probe failed")
+    # Local-only login probe. A network probe here runs ON the event loop:
+    # goofish's expired-session refresh then fails with "asyncio.run() cannot be
+    # called from a running event loop" and blocks startup for seconds.
+    logger.info(f"startup: saved session unb={get_service().local_unb() or '-'}")
 
 
 def _cleanup_stale_profiles() -> None:
